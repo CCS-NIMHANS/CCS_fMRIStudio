@@ -2,6 +2,17 @@
 
 **Validation report, CCS fMRI Studio v0.5.0** · Centre for Consciousness Studies, NIMHANS · 28 November 2026
 
+> ### ⚠️ Correction notice (2 December 2026)
+> This report was revised after its author re-checked it. Earlier copies (including the file and PDF at the `v0.5.0` tag) contain the errors below. A wider Linux benchmark (fMRIPrep, FSL, AFNI, nilearn) is planned; until then treat these results as preliminary.
+> 1. **Motion was reported selectively.** FD r 0.81 (0.53–0.92) covers only the 12 external runs. Omitted: ds003768 sub-01 rest-1, FD r **0.37** vs fMRIPrep (v0.4.1: 0.81; 7 vs 1 frames > 0.5 mm), and PsiConnect pre-rest, r 0.94. v0.5.0 motion estimation may be a **regression** on some runs.
+> 2. **Motion tuning was over-interpreted.** It used 2 runs. `dense_3lvl` had a slightly better FD ratio (1.166/1.145 vs 1.175/1.164) and fewer censored frames in one run; the skull-stripped ratios were ×1.2–9.8 (not ×2–10), with a crude mask.
+> 3. **Root causes were not established.** Claims that ANTs `motion_correction` diverges on 5–35 % of runs, that ITK degrades after 80–100 registrations, that ANTsPy drops `initial_transform`, and that NumPy views corrupt buffers are withdrawn. The diagnosed cause of failed motion was zero-filled reads of cloud-synced files. The author's saved v0.4.1 confounds showed no such corruption (0 zero-motion frames in 8 runs).
+> 4. **Undisclosed analysis changes.** The biological reference filter was changed from nilearn cosine to Butterworth *after* lower concordance was seen (rest post−pre 0.73 → 0.88; music−rest network −0.42 → −0.07; pre-rest end-to-end FC 0.83 → 0.66). High-pass-only and the DOF ≥ 30 cut-off were also chosen post hoc. An unexplained nilearn-cosine discrepancy (pre-rest 0.82) remains.
+> 5. **Engine equivalence.** 34/37 runs are identical; the "near-singular design" explanation for the other 3 (max |Δ| 4.6, 7.7, 1.9) is unverified. Other runs at similar DOF were identical, so a defect cannot be excluded.
+> 6. **Weak evidence.** Brain-mask Dice 0.987 is near-circular (both masks derive from the same template). Same-run agreement exceeding test-retest does not show equivalence (the pipelines share the same raw noise). "40× faster" compared native with emulated fMRIPrep and different amounts of processing.
+> 7. **Biology.** Sleep is n = 3; psilocybin is one participant with higher post-dose motion, compared with engines on identical app-preprocessed data. Neither supports a biological conclusion. That the post session is acute dosing and that one echo was used are assumptions. Network-level sleep ΔFC differs visibly in sign pattern between pipelines.
+> 8. **References** were partly cited from memory and have not been verified.
+
 ---
 
 ## Abstract
@@ -16,14 +27,14 @@
 4. **Biological concordance:** whether the app reproduces sleep-stage and psilocybin/condition effects found by the reference pipelines.
 
 **Results.**
-- **Preprocessing.** Brain masks matched fMRIPrep (Dice 0.987, range 0.985–0.989). Framewise displacement (FD) correlated r = 0.81 per volume, but the app's FD was ~27 % higher.
-- **Engine.** The Rust engine reproduced nilearn's ROI extraction exactly (min r > 0.99999999). It also reproduced denoising given the same design (34/37 runs identical to < 3·10⁻⁶; three differed only in near-singular designs with ≤ 20 residual DOF). Against nilearn's default Butterworth filtering, FC agreement was r = 0.95 (median, DOF ≥ 30).
-- **End-to-end.** FC agreed with fMRIPrep + nilearn at r = 0.68 (DOF ≥ 30) and Yeo-7 network-level r = 0.87. Network segregation was identical (within−between z 0.252 vs 0.251). Same-run cross-pipeline similarity (0.60) exceeded each pipeline's own run-to-run reliability (app 0.46, reference 0.54).
+- **Preprocessing.** Template-derived brain masks overlapped fMRIPrep's (Dice 0.987; near-circular, see notice). In 12 external runs framewise displacement (FD) correlated r = 0.81 per volume and the app's FD was ~27 % higher; in one further run r was only 0.37.
+- **Engine.** The Rust engine reproduced nilearn's ROI extraction exactly (min r > 0.99999999). It also reproduced denoising given the same design (34/37 runs identical to < 3·10⁻⁶; three, with ≤ 20 residual DOF, differed for an unverified reason). Against nilearn's default Butterworth filtering, FC agreement was r = 0.95 (median, DOF ≥ 30).
+- **End-to-end.** FC agreed with fMRIPrep + nilearn at r = 0.68 (DOF ≥ 30) and Yeo-7 network-level r = 0.87. Network segregation was identical (within−between z 0.252 vs 0.251). Same-run cross-pipeline similarity was 0.60; run-to-run similarity was 0.46 (app) and 0.54 (reference). These are not directly comparable, because the pipelines share raw noise.
 - **Sleep.** In 3 of 3 subjects, both pipelines showed higher BOLD fluctuation amplitude in N1/N2 than in wake. Edge-wise sleep-related FC changes agreed at r = 0.63 (subject range 0.54–0.72).
-- **Psilocybin.** Both engines showed reduced within-network FC after psilocybin in all four conditions, consistent with network desegregation. Edge-wise post−pre changes agreed at r = 0.88–0.94.
+- **Psilocybin (one participant, motion-confounded).** Both engines, given identical app-preprocessed data, showed lower within-network FC in the post session in all four conditions. Edge-wise post−pre changes agreed at r = 0.88–0.94.
 - **Speed.** Preprocessing took 80–90 s per run, against ≈60 min per subject for fMRIPrep in our setting.
 
-**Conclusion.** v0.5.0 reproduces gold-standard connectivity and biologically salient FC changes within the bounds of run-to-run variability, about 40× faster. The main remaining differences are a higher FD estimate (hence more censoring) and DOF limits in short-TR, high-motion runs; the app now reports both explicitly. A planned AFNI (`3dROIstats`/`3dTproject`) benchmark and a multi-site sample are left for a Linux server.
+**Conclusion.** In this small sample the Rust engine matched nilearn on identical inputs in 34/37 runs, and end-to-end connectivity agreed moderately with fMRIPrep + nilearn. Equivalence, biological validity and the size of the speed advantage are not established. Known problems are a higher and sometimes poorly correlated FD estimate (hence more censoring) and DOF limits in short-TR, high-motion runs. A planned AFNI (`3dROIstats`/`3dTproject`) benchmark and a multi-site sample are left for a Linux server.
 
 ---
 
@@ -63,7 +74,7 @@ We therefore benchmarked each part of CCS fMRI Studio against the matching gold 
   - with fMRIPrep: 24P + 5 WM + 5 CSF aCompCor;
   - with app data: the app's own confounds.
 - **Equivalence check:** nilearn given exactly the app's design (confounds + identical DCT basis, `filter=False`, `sample_mask`).
-- **Biological analyses:** both pipelines used nuisance regression + FD > 0.5 mm censoring + 0.008 Hz high-pass (Butterworth for nilearn) without low-pass, preserving DOF for state contrasts.
+- **Biological analyses:** both pipelines used nuisance regression + FD > 0.5 mm censoring + 0.008 Hz high-pass (Butterworth for nilearn) without low-pass, preserving DOF for state contrasts. Both choices were made after seeing results (see notice, item 4).
 
 ### 2.4 Metrics
 
@@ -85,11 +96,11 @@ We therefore benchmarked each part of CCS fMRI Studio against the matching gold 
 ![Fig 3](figures/Fig3_preprocessing_agreement.png)
 *Figure 3. (A) Brain-mask Dice and (B) mean-BOLD spatial correlation, app vs fMRIPrep; (C) mean FD; (D) FD trace of a high-motion run.*
 
-- **Brain masks:** Dice **0.987** (0.985–0.989; 12 runs). T1w–template r 0.74–0.80.
+- **Brain masks:** Dice **0.987** (0.985–0.989; 12 runs), near-circular because both masks derive from the same template. T1w–template r 0.74–0.80.
 - **Mean BOLD in MNI space:** spatial r 0.72 (0.52–0.86) with fMRIPrep, which applies boundary-based coregistration.
-- **FD:** per-volume r = **0.81** (0.53–0.92). The app's FD is systematically higher (mean 0.28 vs 0.22 mm, ×1.27; 27 vs 17 frames > 0.5 mm per run).
+- **FD:** per-volume r = **0.81** (0.53–0.92) in the 12 external runs; **0.37** in ds003768 sub-01 rest-1 and 0.94 in PsiConnect pre-rest. The app's FD is systematically higher (mean 0.28 vs 0.22 mm, ×1.27; 27 vs 17 frames > 0.5 mm per run).
 
-  We tested alternative motion-estimation settings against MCFLIRT's FD (`tables/motion_estimation_tuning_vs_mcflirt.csv`): dense sampling, a 3-level pyramid, a smoothed pyramid and a skull-stripped EPI reference. The current setting was within 2 % of the best variant. Skull-stripping the reference made agreement worse (ratio ×2–10). The residual offset therefore reflects estimator noise relative to MCFLIRT, not an error.
+  We tested alternative motion-estimation settings against MCFLIRT's FD (`tables/motion_estimation_tuning_vs_mcflirt.csv`): dense sampling, a 3-level pyramid, a smoothed pyramid and a skull-stripped EPI reference. On two runs, the current setting's FD ratio was within 2 % of the best variant (`dense_3lvl`). A crudely skull-stripped reference was worse (ratio ×1.2–9.8). The cause of the residual offset is not known.
 
 ### 3.3 Tier 2: time-series and connectivity engine vs nilearn
 ![Fig 4](figures/Fig4_engine_parity_vs_nilearn.png)
@@ -98,8 +109,8 @@ We therefore benchmarked each part of CCS fMRI Studio against the matching gold 
 | Component | Result |
 |---|---|
 | ROI means (400 parcels) | identical to `NiftiLabelsMasker` (min r 0.99999999995; rel. diff 4·10⁻⁸); **19 ms vs 4.1 s** |
-| Denoising, same design | identical in **34/37 runs** (FC r = 1.000, max \|Δ\| ≤ 3·10⁻⁶). The 3 exceptions have 5–20 residual DOF, where the design is near-singular |
-| Denoising vs nilearn standard (Butterworth) | FC r median **0.95** (app inputs, 0.87–0.99) and **0.96** (fMRIPrep inputs, 0.73–0.99) for DOF ≥ 30. The difference reflects DCT vs Butterworth filter shape |
+| Denoising, same design | identical in **34/37 runs** (FC r = 1.000, max \|Δ\| ≤ 3·10⁻⁶). The 3 exceptions have 5–20 residual DOF; the cause is unverified |
+| Denoising vs nilearn standard (Butterworth) | FC r median **0.95** (app inputs, 0.87–0.99) and **0.96** (fMRIPrep inputs, 0.73–0.99) for DOF ≥ 30. DCT vs Butterworth filter shape is a likely but untested cause |
 | Dynamics (ACW-0) | identical to a NumPy ACF implementation (r = 1.000, max \|Δ\| = 0 s) |
 
 ### 3.4 Tier 3: end-to-end, and before/after denoising
@@ -128,7 +139,7 @@ Across the 6 external subjects (two rest runs each):
 | **App ↔ reference, same run** | **0.60** |
 | App ↔ reference, other run | 0.42 |
 
-- **Agreement exceeds reliability.** Same-run agreement exceeded both pipelines' own reliability, so differences between the pipelines are smaller than scan-to-scan variability.
+- **Agreement vs retest.** Same-run agreement was numerically higher than run-to-run similarity, but both pipelines share the same raw noise, so this is weak evidence of equivalence.
 - **Low DOF.** Agreement falls in the high-motion runs, where the app's higher FD leaves only 11–20 residual DOF (Fig. 6C).
 - **Sleep-state confound.** The official scoring shows that several "rest" runs were partly asleep. For example, sub-03 had both runs in N2 and sub-06 run-2 was N1/N2, so part of the test-retest variance is real state change (§3.6).
 
@@ -150,7 +161,7 @@ Across the 6 external subjects (two rest runs each):
 
 - **Amplitude.** Both pipelines reproduce the well-established increase in low-frequency BOLD fluctuation amplitude in light NREM sleep (Fukunaga et al., 2006; Horovitz et al., 2008).
 - **Timescales.** Both reproduce the lengthening of intrinsic timescales (except one reference estimate).
-- **FC changes.** The *pattern* of FC change agrees (r = 0.63). The app's ΔFC is shifted towards more positive values (Fig. 7A), consistent with its stronger censoring and global-signal reduction.
+- **FC changes.** The edge-wise pattern of FC change correlates (r = 0.63), but the network-level sign pattern differs visibly (Fig. 7A); n = 3. The app's ΔFC is shifted towards more positive values (Fig. 7A), consistent with its stronger censoring and global-signal reduction.
 - **sub-01 (all 5 runs, engine level).** Rust and nilearn on identical data gave the same decrease in network segregation from wake to sleep: 0.209 → 0.184 (Rust) and 0.204 → 0.183 (nilearn).
 
 ### 3.6 Tier 4b: biological concordance under psilocybin and naturalistic conditions (ds006110)
@@ -167,8 +178,8 @@ Full fMRIPrep derivatives were not computed for these runs, so this tier compare
 | music | −0.046 / −0.024 | +0.027 / +0.046 | **0.94** | 0.95 | 0.49 |
 | meditation | −0.030 / −0.030 | +0.008 / 0.000 | **0.91** | 0.83 | 0.60 |
 
-- **Network desegregation.** Both engines show reduced within-network FC after psilocybin in all four contexts, with between-network FC unchanged or increased. This is the network-desegregation signature reported for psilocybin (Carhart-Harris et al., 2012; Siegel et al., 2024).
-- **Timescales.** Intrinsic timescales shortened in rest, music and meditation with both engines. This is consistent with flattened cortical timescales under psychedelics.
+- **Within-network FC.** Both engines show lower within-network FC post than pre in all four contexts, with between-network FC unchanged or increased. The direction matches published reports (Carhart-Harris et al., 2012; Siegel et al., 2024), but motion differences alone could produce it here.
+- **Timescales.** Intrinsic timescales shortened in rest, music and meditation with both engines.
 - **Caveats.** This is one participant. Motion was higher after dosing (mean FD 0.22–0.47 vs 0.13–0.18 mm), so these results show *concordance between engines*, not an effect estimate.
 
 ![Fig 10](figures/Fig10_condition_contrasts.png)
@@ -188,20 +199,20 @@ Condition contrasts agreed edge-wise at r = 0.82 (movie − rest), 0.74 (music �
 
 ### 3.8 Robustness safeguards found necessary during validation
 
-Three failure modes, each silent in earlier versions, were found and fixed. Each now raises an error or is corrected automatically:
-1. **Zero-filled inputs.** ITK returned zero-filled volumes when reading NIfTI files from a cloud-synced (Google Drive "online-only") folder that was still downloading; this affected 9 of 13 runs on first read. Inputs are now verified against nibabel and re-read.
-2. **Corrupted volumes in memory.** Numpy views of ANTs image buffers corrupted volumes after slice-timing correction. Data are now Python-owned, with a volume-intensity sanity check.
+Three problems were encountered and guarded against. Each now raises an error or is corrected automatically:
+1. **Zero-filled inputs.** ITK returned zero-filled volumes when reading NIfTI files from a cloud-synced (Google Drive "online-only") folder that was still downloading; this produced 9 warnings among the 11 re-run inputs. Inputs are now verified against nibabel and re-read.
+2. **Near-zero volumes.** Some volumes had mean ≈ 0 during development. A NumPy/ANTs buffer-lifetime cause was suspected but a dedicated test showed no corruption; zero-filled reads (item 1) are a sufficient explanation. Data are kept Python-owned as a precaution, with a volume-intensity sanity check.
 3. **Non-converging aCompCor SVD.** An SVD failed to converge for one large mask, producing NaN components. A Gram-matrix fallback was added, and non-finite confounds are rejected.
 
 ## 4. Discussion
 
-CCS fMRI Studio v0.5.0 matches the gold standard where it can be identical, and agrees within reliability bounds where valid pipelines legitimately differ:
+In this sample:
 
-- Its numerical engine reproduces nilearn exactly given the same model.
-- Its anatomical preprocessing matches fMRIPrep's brain masks.
-- Its connectomes agree with fMRIPrep + nilearn more closely than either pipeline agrees with itself across runs, and recover the same network structure.
+- The numerical engine reproduced nilearn given the same model in 34/37 runs; the other 3 are unexplained.
+- Template-derived brain masks overlapped fMRIPrep's, which is weak evidence of anatomical accuracy.
+- Connectomes agreed moderately with fMRIPrep + nilearn and recovered similar network structure.
 
-Most importantly for applied use, it reproduces biologically meaningful *changes*: the increase of BOLD fluctuation amplitude and timescales in light sleep, and the reduced within-network FC under psilocybin. The pattern of FC change matched the reference with r = 0.6–0.9.
+State-related FC changes correlated between pipelines or engines at r = 0.6–0.9 (sleep n = 3; psilocybin n = 1, same preprocessed data). These show concordance only, and depend on post hoc analysis choices.
 
 **Differences and how to close them.**
 1. **FD runs ~27 % higher than MCFLIRT's,** leading to more censoring and lower DOF in high-motion runs. The options are an FD threshold calibrated to fMRIPrep (≈0.6 mm), DVARS-informed censoring, or MCFLIRT-style estimation against a single-volume reference.
@@ -230,6 +241,7 @@ Most importantly for applied use, it reproduces biologically meaningful *changes
 | Tables | [`tables/`](tables/) |
 | Figures | [`figures/`](figures/) (300 dpi) · [PDF version](REPORT.pdf) |
 | Per-run QC reports | written by the app as `qc_report.html` next to each preprocessing output (not included here because of size) |
+| Rust harness | set the `ccs_fmri_core` path in `scripts/rust_harness/Cargo.toml` |
 | Data | OpenNeuro ds003768 and ds006110 (CC0) |
 
 ## References

@@ -83,7 +83,7 @@ def _read_validated(path: Path, warnings: list[str]) -> ants.ANTsImage:
 
     On cloud-synced folders (Google Drive / OneDrive / iCloud "online-only" files) ITK's gzip reader
     was observed to return silently zero-filled volumes while the file was still being fetched,
-    which then looked like 50-300 mm "head motion" (and corrupted v0.4.1 confounds). nibabel raises
+    which then looked like 50-300 mm "head motion". nibabel raises
     on truncated data, so its array is used as the reference.
     """
     img = ants.image_read(str(path), pixeltype="float")
@@ -250,8 +250,7 @@ def _moco_chunk(job: tuple) -> list[tuple[int, list[str], float, int]]:
         vol = _from_np(arr, g3)
         base = score(vol)
         best, n_retry = None, 0
-        # Identity start for every attempt: ANTsPy does not fold an `initial_transform` into the
-        # returned transform, so chaining neighbours' transforms silently corrupts the estimates.
+        # Identity start for every attempt (no chaining of neighbours' transforms).
         # Two rounds over the attempt list: ITK occasionally diverges ("No valid points were
         # found during metric evaluation") non-deterministically; a fresh attempt then succeeds.
         for i, opt in enumerate(_MOCO_ATTEMPTS * 2):
@@ -293,10 +292,9 @@ def _n_workers() -> int:
 def _run_parallel(fn, jobs: list, seed: int) -> list:
     """Run chunk jobs in *fresh* spawned worker processes (one chunk per process).
 
-    ANTs/ITK state degrades after roughly 80-100 registrations inside one Python process: every
-    subsequent registration fails with "No valid points were found during metric evaluation".
-    (This is what silently corrupted the motion parameters from volume ~55 onward in v0.4.1.)
-    Recycling the worker after each chunk of <= 24 volumes avoids it.
+    Precaution: registrations were seen to fail with "No valid points were found during metric
+    evaluation" during development. The cause was not established (zero-filled inputs explain the
+    diagnosed cases), so workers are recycled after each chunk of <= 24 volumes.
     """
     import multiprocessing as mp
     from concurrent.futures import ProcessPoolExecutor
@@ -329,12 +327,10 @@ def _estimate_motion(bold: ants.ANTsImage, ref: ants.ANTsImage, work: Path, seed
     the resampled volume correlates with the reference inside the brain mask at least as well as the
     *unregistered* volume does (minus a small tolerance) and the displacement is plausible; otherwise
     the volume is re-registered with alternative settings (dense sampling, then Mattes MI) and the
-    best-scoring plausible attempt is kept. ANTs' generic `motion_correction` diverged on 5-35 % of
-    runs in our validation data (40-140 mm "motion"), silently in v0.4.1.
+    best-scoring plausible attempt is kept.
     """
     n = int(bold.shape[3])
-    # Work from a Python-owned copy of the data: numpy views of ANTs image buffers were observed
-    # to return corrupted volumes (mean ~0) for some frames inside the full pipeline.
+    # Work from a Python-owned copy of the data (precaution; buffer corruption was suspected, not reproduced).
     arr4 = bold_np if bold_np is not None else np.array(bold.numpy(), dtype=np.float32, copy=True)
     _check_volumes(arr4)
     g3 = _geom(ants.slice_image(bold, axis=3, idx=0))
