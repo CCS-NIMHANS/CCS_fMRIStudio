@@ -2,6 +2,18 @@
 
 All notable changes to **CCS_fMRIStudio** are documented in this file.
 
+## [Unreleased]
+
+### Fixed
+- Paired group publication figures now match rows by subject; previously they matched by row order, so after a run was
+  excluded (e.g. low DOF) lines could join different subjects. Unmatched subjects are dropped and listed in
+  `group_inclusion.json`; duplicate runs per subject in one group are an error. (The paired statistics in
+  `nilearn_stats.py` already matched by subject.)
+
+### Corrected (documentation)
+- v0.5.0 validation report, README, wiki and code comments: see the correction notice in
+  `docs/validation/v0.5.0/REPORT.md`. Some statements in the 0.5.0 entry below were not established; they are amended in place.
+
 ## [0.5.0] - 2026-11-28
 
 Validity release following an external code review and benchmark against fMRIPrep 24.1.1 + nilearn
@@ -11,10 +23,10 @@ Validity release following an external code review and benchmark against fMRIPre
 - **Brain extraction added.** v0.4.1 registered the whole-head T1w to a skull-stripped template, compressing the
   head into the template brain (T1w-template r ≈ 0.02–0.10). The T1w is now skull-stripped by head-to-head SyN to
   MNI152NLin6Asym and back-warping the template brain mask; normalisation is brain-to-brain (r ≈ 0.74–0.80,
-  brain-mask Dice ≈ 0.99, on par with fMRIPrep).
+  brain-mask Dice vs fMRIPrep ≈ 0.99, near-circular since both derive from the template).
 - **Tissue masks for aCompCor.** Atropos now runs on the skull-stripped, intensity-winsorised brain; WM (P>0.9, eroded)
   and ventricular CSF (P>0.9, ≥5 mm from the brain edge) masks replace the v0.4.1 masks that were mostly grey matter
-  ("CSF") and scalp ("WM"), which had turned aCompCor into an undisclosed global-signal regression.
+  ("CSF") and scalp ("WM"), so aCompCor components included grey-matter and scalp signal.
 - **Template/atlas space.** Default space is MNI152NLin6Asym (TemplateFlow), the native space of the nilearn
   Schaefer-2018 atlas, so the atlas is no longer applied to a different template (v0.4.1 used nilearn's 2009a
   symmetric template while labelling it MNI152NLin2009cAsym).
@@ -22,10 +34,10 @@ Validity release following an external code review and benchmark against fMRIPre
 - **True single interpolation:** motion, coregistration and normalisation transforms are composed per volume.
 - **Motion estimation rewritten:** per-volume rigid registration to the mean BOLD with quality control (registered
   volume must match the reference at least as well as the unregistered one, displacement must be plausible), up to 8
-  attempts with alternative settings in fresh worker processes, and a hard error if any volume still fails. ANTs'
-  `motion_correction` (used in v0.4.1) diverged silently on several validation runs.
-- **Memory-safety fix:** BOLD data are passed between steps as Python-owned arrays; numpy views of ANTs image buffers
-  produced corrupted volumes (mean ≈ 0) after slice-timing correction. A volume-intensity sanity check aborts the run if
+  attempts with alternative settings in fresh worker processes, and a hard error if any volume still fails. *(Corrected: the
+  claim that ANTs `motion_correction` diverged was not established, and v0.5.0 FD agreed worse with fMRIPrep than v0.4.1 on one run.)*
+- **Precaution:** BOLD data are passed between steps as Python-owned arrays. *(Corrected: buffer corruption was suspected
+  but not reproduced.)* A volume-intensity sanity check aborts the run if
   this ever recurs.
 - **Speed:** motion estimation and resampling run in parallel worker processes (`CCS_PREPROC_WORKERS` to override);
   the gzipped `bold_mni.nii.gz` copy is now optional (`--write-gz`).

@@ -5,13 +5,15 @@
 The full report is [**docs/validation/v0.5.0/REPORT.md**](../validation/v0.5.0/REPORT.md) ([PDF](../validation/v0.5.0/REPORT.pdf)).
 It covers 25 runs from OpenNeuro ds003768 (EEG-fMRI with 30-s sleep scoring) and ds006110 (PsiConnect, before and after psilocybin, across rest, movie, music and meditation).
 
+> **Corrected 2 December 2026.** See the notice at the top of the report; results are preliminary.
+
 | Tier | Gold standard | Result |
 | :--- | :--- | :--- |
-| 1. Preprocessing | fMRIPrep 24.1.1 | brain-mask Dice 0.987 (0.985–0.989); mean-BOLD spatial r 0.72; FD r 0.81 (app FD ≈ 1.27× MCFLIRT's) |
-| 2. Time-series / FC engine | nilearn 0.14, identical inputs | ROI means identical (min r > 0.99999999; 19 ms vs 4.1 s); denoising identical given the same design in 34/37 runs; FC r 0.95 vs nilearn Butterworth; ACW identical to NumPy |
-| 3. End-to-end | fMRIPrep + nilearn (24P + aCompCor + scrubbing) | FC r 0.68 (DOF ≥ 30), network-matrix r 0.87, identical network segregation; same-run agreement 0.60 > test-retest 0.46 (app) / 0.54 (reference) |
-| 4. Biological concordance | same | Sleep (N1+N2 vs wake): BOLD amplitude ↑ in 3/3 subjects with both pipelines, ΔFC r 0.63. Psilocybin: within-network FC ↓ in 4/4 conditions with both engines, ΔFC r 0.88–0.94 |
-| Runtime | fMRIPrep ≈ 60 min / subject (emulated) | 80–90 s per run on a 14-core Apple Silicon Mac |
+| 1. Preprocessing | fMRIPrep 24.1.1 | brain-mask Dice 0.987 (near-circular); mean-BOLD spatial r 0.72; FD r 0.81 in 12 runs (app FD ≈ 1.27× MCFLIRT's), **0.37** in one further run |
+| 2. Time-series / FC engine | nilearn 0.14, identical inputs | ROI means identical (min r > 0.99999999; 19 ms vs 4.1 s); denoising identical given the same design in 34/37 runs (3 unexplained); FC r 0.95 vs nilearn Butterworth; ACW identical to NumPy |
+| 3. End-to-end | fMRIPrep + nilearn (24P + aCompCor + scrubbing) | FC r 0.68 (DOF ≥ 30), network-matrix r 0.87, similar network segregation; same-run agreement 0.60; test-retest 0.46 (app) / 0.54 (reference), not directly comparable |
+| 4. Biological concordance | same | Sleep (N1+N2 vs wake): BOLD amplitude ↑ in 3/3 subjects with both pipelines, ΔFC r 0.63 (n = 3). Psilocybin (n = 1, motion-confounded, engines on identical data): within-network FC ↓ in 4/4 conditions with both engines, ΔFC r 0.88–0.94 |
+| Runtime | fMRIPrep ≈ 60 min / subject (emulated; not a like-for-like speed ratio) | 80–90 s per run on a 14-core Apple Silicon Mac |
 
 | Figure | |
 | :--- | :--- |

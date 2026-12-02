@@ -227,6 +227,25 @@ def _dof(results_dir: Path) -> float:
         return np.inf
 
 
+def _match_pairs(a: pd.DataFrame, b: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame, list[str]]:
+    """Align two groups by subject (same rule as the paired group statistics); drop unmatched subjects."""
+    from ccs_fmri_sidecar.nilearn_stats import _extract_subject_key
+
+    a = a.assign(_subject=[_extract_subject_key(r) for _, r in a.iterrows()])
+    b = b.assign(_subject=[_extract_subject_key(r) for _, r in b.iterrows()])
+    for g in (a, b):
+        dup = sorted(set(g.loc[g["_subject"].duplicated(), "_subject"]))
+        if dup:
+            raise SystemExit(f"Paired figures need one run per subject per group; duplicates: {dup}")
+    common = sorted(set(a["_subject"]) & set(b["_subject"]))
+    unmatched = sorted(set(a["_subject"]) ^ set(b["_subject"]))
+    if not common:
+        raise SystemExit("Paired figures requested but no subject has runs in both groups.")
+    if unmatched:
+        print(f"[pub_figures] paired: dropped unmatched subject(s) {unmatched}", flush=True)
+    return a.set_index("_subject").loc[common].reset_index(), b.set_index("_subject").loc[common].reset_index(), unmatched
+
+
 def group_figures(batch_csv: Path, out: Path, group_col: str, ga: str, gb: str, paired: bool, min_dof: float = 30) -> list:
     man: list = []
     df = pd.read_csv(batch_csv)
@@ -242,6 +261,9 @@ def group_figures(batch_csv: Path, out: Path, group_col: str, ga: str, gb: str, 
     a, b = df[df[group_col].astype(str) == ga], df[df[group_col].astype(str) == gb]
     if len(a) == 0 or len(b) == 0:
         raise SystemExit(f"No rows for {group_col} = {ga!r} and/or {gb!r}")
+    unmatched: list[str] = []
+    if paired:
+        a, b, unmatched = _match_pairs(a, b)
 
     def load(rows):
         out_ = []
@@ -272,7 +294,7 @@ def group_figures(batch_csv: Path, out: Path, group_col: str, ga: str, gb: str, 
     wb = [within_between(_network_matrix(fc, nt)) for _, fc, nt, _ in B]
     for k, (lab, col) in enumerate([("within", C_APP), ("between", C_B)]):
         va, vb = np.array([x[k] for x in wa]), np.array([x[k] for x in wb])
-        if paired and len(va) == len(vb):
+        if paired:
             for p, q in zip(va, vb):
                 ax[3].plot([k * 2.5, k * 2.5 + 1], [p, q], c=col, lw=.7, alpha=.7)
         ax[3].scatter(np.full(len(va), k * 2.5), va, facecolors="white", edgecolors=col, s=14)
@@ -305,7 +327,7 @@ def group_figures(batch_csv: Path, out: Path, group_col: str, ga: str, gb: str, 
     ax = np.atleast_1d(ax)
     for x, m in zip(ax, metrics):
         va, vb = a[m].astype(float).to_numpy(), b[m].astype(float).to_numpy()
-        if paired and len(va) == len(vb):
+        if paired:
             for p, q in zip(va, vb):
                 x.plot([0, 1], [p, q], c="#bbbbbb", lw=.6)
         x.scatter(np.zeros(len(va)), va, c=C_GREY, s=12); x.scatter(np.ones(len(vb)), vb, c=C_APP, s=12)
@@ -331,7 +353,7 @@ def group_figures(batch_csv: Path, out: Path, group_col: str, ga: str, gb: str, 
         _save(fig, out, "G4_timescales_by_network", man, "ACW-0 by network and group (requires Dynamics in the batch).")
     (out / "group_inclusion.json").write_text(json.dumps({
         "group_col": group_col, "group_a": ga, "group_b": gb, "n_a": len(a), "n_b": len(b), "min_dof": min_dof,
-        "excluded_low_dof": list(excluded.get("id", excluded.index).astype(str))}, indent=2), encoding="utf-8")
+        "unmatched_subjects": unmatched, "excluded_low_dof": list(excluded.get("id", excluded.index).astype(str))}, indent=2), encoding="utf-8")
     return man
 
 

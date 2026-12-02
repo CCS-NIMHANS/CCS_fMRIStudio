@@ -36,11 +36,13 @@
 >
 > | Tier | Key result |
 > | :--- | :--- |
-> | Preprocessing vs fMRIPrep | brain-mask Dice **0.987**; FD r **0.81** |
-> | Engine vs nilearn (identical inputs) | ROI extraction identical (19 ms vs 4.1 s); denoising identical given the same model (34/37 runs); FC r **0.95** vs nilearn default filter |
-> | End-to-end vs fMRIPrep + nilearn | FC r **0.68**, network level **0.87**; same-run agreement (0.60) exceeds either pipeline's test-retest (0.46 / 0.54) |
-> | Biological concordance | sleep: BOLD amplitude ↑ in 3/3 subjects with both pipelines, ΔFC r **0.63**; psilocybin: within-network FC ↓ in 4/4 conditions, ΔFC r **0.88–0.94** |
-> | Speed | preprocessing **80–90 s / run** vs fMRIPrep ≈ 60 min / subject |
+> | Preprocessing vs fMRIPrep | brain-mask Dice 0.987 (near-circular); FD r 0.81 in 12 runs, but **0.37** in one run (see correction notice) |
+> | Engine vs nilearn (identical inputs) | ROI extraction identical (19 ms vs 4.1 s); denoising identical given the same model in 34/37 runs (3 unexplained); FC r **0.95** vs nilearn default filter |
+> | End-to-end vs fMRIPrep + nilearn | FC r **0.68**, network level **0.87**; same-run agreement 0.60 |
+> | Biological concordance | sleep: BOLD amplitude ↑ in 3/3 subjects with both pipelines, ΔFC r **0.63** (n = 3); psilocybin (n = 1, motion-confounded): within-network FC ↓ in 4/4 conditions, ΔFC r **0.88–0.94** |
+> | Speed | preprocessing **80–90 s / run** (not a like-for-like comparison with fMRIPrep, which was run under emulation) |
+>
+> **Corrected 2 December 2026:** results are preliminary; see the correction notice at the top of the report.
 
 ---
 
@@ -191,7 +193,7 @@ Evaluated on clinical 3T resting-state fMRI + T1w DICOM data (`Patient_01/pre`, 
 - **Mathematical Parity (`400` Schaefer ROIs)**:
   - Rust simultaneous denoising vs. `nilearn.signal.clean` given the identical design (confounds + DCT basis + censoring): identical in 34/37 runs (FC r = 1.000, max |Δ| ≤ 3·10⁻⁶; v0.5.0 report).
   - Rust DCT band-pass (`0.008–0.09 Hz`) vs. `nilearn` Butterworth: median FC **r = 0.95** (runs with ≥ 30 residual DOF; v0.5.0 report).
-- **ANTsPy Preprocessing (`SyNQuick`, v0.5.0)**: full structural + functional pipeline (brain extraction, segmentation, SyN, slice timing, QC'd motion, one-shot resampling, QC report) in **80–90 s** for 286–504-volume runs on an idle 14-core Apple Silicon Mac (v0.4.1: 98–130 s), peak RSS 5–7 GB. External validation against fMRIPrep 24.1.1 + nilearn: brain-mask Dice 0.987, FD r 0.81, same-run FC agreement 0.60 (above both pipelines' run-to-run reliability, 0.46/0.54).
+- **ANTsPy Preprocessing (`SyNQuick`, v0.5.0)**: full structural + functional pipeline (brain extraction, segmentation, SyN, slice timing, QC'd motion, one-shot resampling, QC report) in **80–90 s** for 286–504-volume runs on an idle 14-core Apple Silicon Mac (v0.4.1: 98–130 s), peak RSS 5–7 GB. Preliminary comparison with fMRIPrep 24.1.1 + nilearn: FD r 0.81 (12 runs; 0.37 in one further run), same-run FC agreement 0.60. See the [correction notice](docs/validation/v0.5.0/REPORT.md).
 
 ---
 

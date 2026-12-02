@@ -5,7 +5,7 @@ edition = "2021"
 publish = false
 
 [dependencies]
-ccs_fmri_core = { path = "/Users/arunsasidharan/Code/ActiveProjects/CCS_fMRIStudio/rust" }
+ccs_fmri_core = { path = "../../../../../rust" }
 anyhow = "1"
 ndarray = "0.17"
 
