@@ -222,6 +222,14 @@ def _roi_correlations(a: np.ndarray, b: np.ndarray) -> dict:
         if np.std(ca) > 1e-10 and np.std(cb) > 1e-10:
             corrs.append(float(np.corrcoef(ca, cb)[0, 1]))
     arr = np.asarray(corrs, dtype=np.float64)
+    if arr.size == 0:
+        return {
+            "n_rois_compared": 0,
+            "mean_r": None,
+            "median_r": None,
+            "min_r": None,
+            "max_r": None,
+        }
     return {
         "n_rois_compared": int(len(arr)),
         "mean_r": float(np.mean(arr)),
@@ -275,23 +283,29 @@ def main() -> None:
         run_rust_bench(args.bench_bin, bold_nii, atlas, wm, csf, conf, tr_sec, 0.008, 0.09, 0.5)
         for _ in range(args.repeats)
     ]
-    rust_gz_trials = [
-        run_rust_bench(args.bench_bin, bold_gz, atlas, wm, csf, conf, tr_sec, 0.008, 0.09, 0.5)
-        for _ in range(args.repeats)
-    ]
     nil_nii_trials = [
         run_nilearn_isolated(pdir, bold_nii, tr_sec, 0.008, 0.09, 0.5)
         for _ in range(args.repeats)
     ]
-    nil_gz_trials = [
-        run_nilearn_isolated(pdir, bold_gz, tr_sec, 0.008, 0.09, 0.5)
-        for _ in range(args.repeats)
-    ]
 
     rust_nii = _aggregate_trials(rust_nii_trials)
-    rust_gz = _aggregate_trials(rust_gz_trials)
     nil_nii = _aggregate_trials(nil_nii_trials)
-    nil_gz = _aggregate_trials(nil_gz_trials)
+
+    has_gz = bold_gz.exists()
+    if has_gz:
+        rust_gz_trials = [
+            run_rust_bench(args.bench_bin, bold_gz, atlas, wm, csf, conf, tr_sec, 0.008, 0.09, 0.5)
+            for _ in range(args.repeats)
+        ]
+        nil_gz_trials = [
+            run_nilearn_isolated(pdir, bold_gz, tr_sec, 0.008, 0.09, 0.5)
+            for _ in range(args.repeats)
+        ]
+        rust_gz = _aggregate_trials(rust_gz_trials)
+        nil_gz = _aggregate_trials(nil_gz_trials)
+    else:
+        rust_gz = None
+        nil_gz = None
 
     # Numerical parity checks using identical raw ROI timeseries & confounds matrix:
     with tempfile.TemporaryDirectory(prefix="ccs_parity_") as tmp:
@@ -368,8 +382,14 @@ def main() -> None:
             "total_nii_mmap_vs_nilearn_median": round(
                 nil_nii["total_ms"] / rust_nii["total_ms"], 2
             ),
-            "total_niigz_vs_nilearn_median": round(
-                nil_gz["total_ms"] / rust_gz["total_ms"], 2
+            **(
+                {
+                    "total_niigz_vs_nilearn_median": round(
+                        nil_gz["total_ms"] / rust_gz["total_ms"], 2
+                    )
+                }
+                if (has_gz and rust_gz is not None and nil_gz is not None)
+                else {}
             ),
             "parcellation_mmap_vs_nilearn_median": round(
                 nil_nii["parcellation_ms"] / rust_nii["parcellation_ms"], 2
@@ -380,8 +400,10 @@ def main() -> None:
             "denoise_vs_nilearn_butterworth_median": round(
                 nil_nii["denoise_ms"] / rust_nii["denoise_ms"], 2
             ),
-            "ram_reduction_nii_mmap_vs_nilearn": round(
-                nil_nii["peak_rss_mb"] / rust_nii["peak_rss_mb"], 2
+            "ram_reduction_nii_mmap_vs_nilearn": (
+                round(nil_nii["peak_rss_mb"] / rust_nii["peak_rss_mb"], 2)
+                if (nil_nii.get("peak_rss_mb") and rust_nii.get("peak_rss_mb"))
+                else None
             ),
         },
         "parity": {

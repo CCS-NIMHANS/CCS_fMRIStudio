@@ -12,7 +12,7 @@ import numpy as np
 from nilearn import datasets
 from scipy import ndimage
 
-from ccs_fmri_sidecar.templates import resolve_template
+from ccs_fmri_sidecar.tf_templates import DEFAULT_SPACE, standard_space_files
 
 
 def _robust_z_asymmetry(arr: np.ndarray, fg: np.ndarray, sign: float) -> np.ndarray:
@@ -125,13 +125,10 @@ def segment_lesion(
         asym_native = np.zeros_like(t1_n4.numpy(), dtype=np.float32)
     else:
         # Affine-align T1w (+ optional FLAIR) to symmetric MNI152 midline before X-flip comparison.
-        mni_path, _ = resolve_template("mni152_adult", out_cache_dir=out_dir / "templates")
-        mni = ants.image_read(str(mni_path), pixeltype="float")
-        mni_bmask_nib = datasets.load_mni152_brain_mask(resolution=2)
-        mni_bmask_path = out_dir / "templates" / "mni152_2mm_brain_mask.nii.gz"
-        nib.save(mni_bmask_nib, str(mni_bmask_path))
-        mni_bmask_arr = (
-            ndimage.binary_erosion(nib.load(str(mni_bmask_path)).get_fdata() > 0.5, iterations=1)
+        std = standard_space_files(DEFAULT_SPACE)
+        mni = ants.image_read(str(std["t1w_2mm"]), pixeltype="float")
+        mni_bmask_arr = ndimage.binary_erosion(
+            nib.load(str(std["brain_mask_2mm"])).get_fdata() > 0.5, iterations=1
         )
 
         rigid_mid = ants.registration(fixed=mni, moving=t1_n4, type_of_transform="Affine")
