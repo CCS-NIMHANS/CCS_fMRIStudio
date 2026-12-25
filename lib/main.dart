@@ -31,6 +31,10 @@ Future<void> main() async {
   runApp(const CcsFmriStudioApp());
 }
 
+bool get _disableWindowsSemantics =>
+    Platform.isWindows &&
+    Platform.environment['CCS_ENABLE_WINDOWS_A11Y'] != '1';
+
 class CcsFmriStudioApp extends StatelessWidget {
   const CcsFmriStudioApp({
     super.key,
@@ -55,9 +59,12 @@ class CcsFmriStudioApp extends StatelessWidget {
         ),
         scaffoldBackgroundColor: const Color(0xFF0F172A),
       ),
-      home: FmriWorkspacePage(
-        enableRustProbe: enableRustProbe,
-        enableSidecarProbe: enableSidecarProbe,
+      home: ExcludeSemantics(
+        excluding: _disableWindowsSemantics,
+        child: FmriWorkspacePage(
+          enableRustProbe: enableRustProbe,
+          enableSidecarProbe: enableSidecarProbe,
+        ),
       ),
     );
   }
@@ -125,6 +132,7 @@ class _FmriWorkspacePageState extends State<FmriWorkspacePage> {
   String? _engineError;
   bool _checkingUpdates = false;
   bool _sidecarBannerDismissed = false;
+  bool _pickerBusy = false;
 
   // Live progress banner & elapsed timer
   bool _busy = false;
@@ -338,10 +346,18 @@ class _FmriWorkspacePageState extends State<FmriWorkspacePage> {
   }
 
   Future<void> _openPatientFolder({bool jumpToDenoise = false}) async {
-    final folder = await FilePicker.getDirectoryPath(
-      dialogTitle: 'Open Patient / MRI Folder (DICOM, NIfTI, or Preprocessed)',
-    );
-    if (folder == null || folder.isEmpty) return;
+    if (_pickerBusy) return;
+    _pickerBusy = true;
+    String? folder;
+    try {
+      folder = await FilePicker.getDirectoryPath(
+        dialogTitle: 'Open Patient / MRI Folder (DICOM, NIfTI, or Preprocessed)',
+        lockParentWindow: !Platform.isMacOS,
+      );
+    } finally {
+      _pickerBusy = false;
+    }
+    if (!mounted || folder == null || folder.isEmpty) return;
     final scan = _session.scanFolder(folder);
     final name = FmriSessionState.basename(scan.rootFolder);
     setState(() {
@@ -371,9 +387,18 @@ class _FmriWorkspacePageState extends State<FmriWorkspacePage> {
   }
 
   Future<void> _openSingleFile() async {
-    final result = await FilePicker.pickFiles(
-      dialogTitle: 'Open NIfTI Volume (.nii / .nii.gz) or DICOM File',
-    );
+    if (_pickerBusy) return;
+    _pickerBusy = true;
+    FilePickerResult? result;
+    try {
+      result = await FilePicker.pickFiles(
+        dialogTitle: 'Open NIfTI Volume (.nii / .nii.gz) or DICOM File',
+        lockParentWindow: !Platform.isMacOS,
+      );
+    } finally {
+      _pickerBusy = false;
+    }
+    if (!mounted) return;
     final path = result?.files.single.path;
     if (path == null || path.isEmpty) return;
     if (FmriSessionState.isDicomFile(path)) {

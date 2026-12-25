@@ -28,6 +28,10 @@ class FlutterWindow : public Win32Window {
 
   // The Flutter instance hosted by this window.
   std::unique_ptr<flutter::FlutterViewController> flutter_controller_;
+
+  // Child HWND of the hosted Flutter view when subclassed to guard WM_GETOBJECT.
+  HWND flutter_view_hwnd_ = nullptr;
+  bool allow_windows_a11y_ = false;
 };
 
 #endif  // RUNNER_FLUTTER_WINDOW_H_

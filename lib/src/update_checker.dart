@@ -32,6 +32,7 @@ class UpdateInfo {
     required this.releaseNotes,
     required this.releaseUrl,
     required this.asset,
+    this.isMicrosoftStoreInstall = false,
   });
 
   final String currentVersion;
@@ -40,6 +41,7 @@ class UpdateInfo {
   final String releaseNotes;
   final String releaseUrl;
   final ReleaseAsset? asset;
+  final bool isMicrosoftStoreInstall;
 }
 
 class UpdateChecker {
@@ -62,6 +64,15 @@ class UpdateChecker {
     }
     return 0;
   }
+
+  static bool isWindowsStorePackagePath(String executablePath) {
+    final normalized = executablePath.replaceAll('/', '\\').toLowerCase();
+    return normalized.contains('\\windowsapps\\');
+  }
+
+  static bool get isWindowsStoreInstall =>
+      Platform.isWindows &&
+      isWindowsStorePackagePath(Platform.resolvedExecutable);
 
   static UpdatePlatform get currentPlatform {
     if (Platform.isMacOS) return UpdatePlatform.macOS;
@@ -92,7 +103,7 @@ class UpdateChecker {
           if (name == 'ccsfmristudio-macos.zip') return asset;
           if (name.endsWith('.zip') && name.contains('mac')) fallback ??= asset;
         case UpdatePlatform.windows:
-          if (name == 'ccsfmristudio-windows-x64.zip') return asset;
+          if (name == 'ccsfmristudio-installer.exe') return asset;
           if (name.endsWith('.exe') ||
               (name.endsWith('.zip') && name.contains('win'))) {
             fallback ??= asset;
@@ -150,6 +161,7 @@ class UpdateChecker {
       final latest = candidates.first;
       final tag = latest['tag_name'] as String? ?? '';
       final latestVersion = tag.startsWith('v') ? tag.substring(1) : tag;
+      final storeInstall = isWindowsStoreInstall;
       return UpdateInfo(
         currentVersion: currentVersion,
         latestVersion: latestVersion,
@@ -158,7 +170,10 @@ class UpdateChecker {
             ? (latest['body'] as String).trim()
             : 'No release notes were provided.',
         releaseUrl: latest['html_url'] as String? ?? '',
-        asset: findAsset(latest['assets'] as List<dynamic>? ?? const []),
+        asset: storeInstall
+            ? null
+            : findAsset(latest['assets'] as List<dynamic>? ?? const []),
+        isMicrosoftStoreInstall: storeInstall,
       );
     } on SocketException catch (error) {
       throw HttpException('Could not connect to GitHub: ${error.message}');
@@ -313,6 +328,20 @@ class _AppUpdateDialogState extends State<AppUpdateDialog> {
 
   Future<void> _launchInstaller(File file) async {
     if (Platform.isWindows) {
+      if (file.path.toLowerCase().endsWith('.exe')) {
+        await Process.start(
+          file.path,
+          const [],
+          mode: ProcessStartMode.detached,
+        );
+        if (mounted) {
+          setState(
+            () => _status =
+                'Installer launched. If Windows SmartScreen appears, click More info → Run anyway, and close the app when prompted.',
+          );
+        }
+        return;
+      }
       await Process.run('explorer', ['/select,', file.path]);
       if (mounted) {
         setState(
@@ -482,7 +511,11 @@ fi
                 ),
               ),
               const SizedBox(height: 12),
-              if (info.asset == null)
+              if (info.isMicrosoftStoreInstall)
+                const Text(
+                  'This copy was installed from the Microsoft Store. Open Microsoft Store → Library to install the update.',
+                )
+              else if (info.asset == null)
                 const Text(
                   'This release has no package for the current operating system.',
                 )

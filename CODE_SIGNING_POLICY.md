@@ -10,9 +10,22 @@ This policy documents how official binary releases of **CCS fMRI Studio** (`http
 
 | Platform | Signing Authority / Mechanism | Scope |
 | :--- | :--- | :--- |
-| **Windows** (`ccs_fmri_studio.exe`, `bench_denoise.exe`, `ccs_fmri_core.dll`, bundled `.dll`s inside `CCSfMRIStudio-windows-x64.zip`) | **SignPath Foundation** (`SignPath.io` open-source Authenticode EV certificate) | Eliminates Windows 11 Smart App Control blocks and Microsoft Defender SmartScreen warnings |
+| **Windows (Microsoft Store `.msix`)** | **Microsoft Store** (signed upon Partner Center certification) | Recommended signed Windows install; uploaded from the `CCSfMRIStudio-windows-msix-store` GitHub Actions artifact (not published unsigned on GitHub Releases) |
+| **Windows (GitHub `.exe` installer & portable `.zip`)** | Unsigned Inno Setup installer (`CCSfMRIStudio-Installer.exe`) & portable `.zip` verified via GitHub Release `SHA256SUMS.txt` (optional SignPath Authenticode when secrets are configured) | Direct GitHub downloads and in-app updates for desktop `.exe` installations |
 | **macOS** (`ccs_fmri_studio.app` inside `.zip` & `.dmg`) | **Apple Developer ID Application** (Team `Y445J7MR4Q` — Arun Sasidharan) + **Hardened Runtime** + **Apple Notarization** & stapling | Eliminates macOS Gatekeeper quarantine warnings without requiring terminal commands |
 | **Linux** (`.tar.gz`) | GitHub Release `SHA256SUMS.txt` checksums verified in CI | Reproducible release bundle |
+
+## Configure Windows Signing
+
+Windows offers two complementary distribution paths:
+
+1. **Microsoft Store (primary signed Windows distribution):**
+   - Set repository secrets `MS_STORE_IDENTITY_NAME`, `MS_STORE_PUBLISHER_ID`, and `MS_STORE_PUBLISHER_DISPLAY_NAME` to match Partner Center **Product management → Product Identity**.
+   - Every **Build desktop apps** workflow run builds `CCSfMRIStudio-windows-x64.msix` and uploads it as the `CCSfMRIStudio-windows-msix-store` workflow artifact (90-day retention). Upload that artifact in Microsoft Partner Center for Store certification and signing — unsigned `.msix` files are intentionally excluded from public GitHub Releases because Windows App Installer rejects untrusted certificates.
+   - Store installations automatically detect the `WindowsApps` package location and direct in-app update checks to the Microsoft Store.
+2. **GitHub `.exe` installer & portable `.zip` (direct download & in-app updater):**
+   - `CCSfMRIStudio-Installer.exe` (Inno Setup) and `CCSfMRIStudio-windows-x64.zip` are published on GitHub Releases with `SHA256SUMS.txt` checksums. In-app updates on Windows download, SHA-256 verify, and launch `CCSfMRIStudio-Installer.exe`.
+   - Optional future Authenticode signing: add `SIGNPATH_API_TOKEN` and `SIGNPATH_ORG_ID` in repository Actions secrets to automatically sign app binaries and the installer via SignPath.
 
 ## Build Environment & Trust Model
 

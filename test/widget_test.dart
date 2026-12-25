@@ -165,6 +165,11 @@ void main() {
         'size': 200,
       },
       {
+        'name': 'CCSfMRIStudio-Installer.exe',
+        'browser_download_url': 'https://example.com/installer.exe',
+        'size': 250,
+      },
+      {
         'name': 'CCSfMRIStudio-linux-x64.tar.gz',
         'browser_download_url': 'https://example.com/linux.tar.gz',
         'size': 300,
@@ -179,11 +184,30 @@ void main() {
         mockAssets,
         platform: UpdatePlatform.windows,
       )?.name,
+      'CCSfMRIStudio-Installer.exe',
+    );
+    expect(
+      UpdateChecker.findAsset(
+        mockAssets.where((a) => a['name'] != 'CCSfMRIStudio-Installer.exe').toList(),
+        platform: UpdatePlatform.windows,
+      )?.name,
       'CCSfMRIStudio-windows-x64.zip',
     );
     expect(
       UpdateChecker.findAsset(mockAssets, platform: UpdatePlatform.linux)?.name,
       'CCSfMRIStudio-linux-x64.tar.gz',
+    );
+    expect(
+      UpdateChecker.isWindowsStorePackagePath(
+        r'C:\Program Files\WindowsApps\ArunSasidharan.CCSfMRIStudio_0.5.2.0_x64__abc\ccs_fmri_studio.exe',
+      ),
+      isTrue,
+    );
+    expect(
+      UpdateChecker.isWindowsStorePackagePath(
+        r'C:\Program Files\CCSfMRIStudio\ccs_fmri_studio.exe',
+      ),
+      isFalse,
     );
   });
 

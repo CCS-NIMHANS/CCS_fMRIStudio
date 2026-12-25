@@ -4,6 +4,17 @@ All notable changes to **CCS_fMRIStudio** are documented in this file.
 
 ## [Unreleased]
 
+## [0.5.2] - 2026-12-25
+
+Windows stability & installer release.
+
+### Fixed
+- **Windows crash after opening a file (`flutter_windows.dll` `0xc0000005` / `0xc000041d`)**: mitigated upstream Flutter Windows `AccessibilityBridge::CreateRemoveReparentedNodesUpdate` null-parent dereference (`flutter/flutter#175041`) triggered when native file dialogs load `UIAutomationCore.DLL` and send `WM_GETOBJECT`. Guarded `WM_GETOBJECT` on both the top-level window and subclassed Flutter child view window (`windows/runner/flutter_window.cpp`), wrapped the workspace in `ExcludeSemantics` on Windows (opt back in with `CCS_ENABLE_WINDOWS_A11Y=1`), and added re-entrancy guards plus `lockParentWindow: !Platform.isMacOS` to `FilePicker` calls.
+
+### Added
+- **Windows Inno Setup installer (`CCSfMRIStudio-Installer.exe`)**: added `windows/installer.iss` and updated CI + `UpdateChecker` to prefer, download, SHA-256 verify, and launch `CCSfMRIStudio-Installer.exe` on Windows (falling back to portable `CCSfMRIStudio-windows-x64.zip`).
+- **Microsoft Store `.msix` distribution alignment** (matching CCS EEG Studio): unsigned `.msix` packages are no longer attached to public GitHub Releases (where Windows App Installer rejects untrusted certificates); instead, `CCSfMRIStudio-windows-msix-store` is uploaded as a 90-day GitHub Actions artifact for Microsoft Partner Center upload/signing, and `UpdateChecker` detects `\WindowsApps\` Store installations.
+
 ## [0.5.1] - 2026-12-25
 
 Cross-platform Windows out-of-the-box reliability release, plus template, benchmark, and paired group-figure fixes.

@@ -1,7 +1,11 @@
+import 'dart:io';
+
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 
 enum PickerMode { openFile, pickDirectory, saveFile }
+
+bool _pathPickerBusy = false;
 
 class PathPickerField extends StatelessWidget {
   const PathPickerField({
@@ -24,26 +28,35 @@ class PathPickerField extends StatelessWidget {
   final void Function(String path)? onPicked;
 
   Future<void> _browse() async {
+    if (_pathPickerBusy) return;
+    _pathPickerBusy = true;
     String? selected;
-    switch (mode) {
-      case PickerMode.pickDirectory:
-        selected = await FilePicker.getDirectoryPath(
-          dialogTitle: 'Select $label',
-        );
-      case PickerMode.openFile:
-        final res = await FilePicker.pickFiles(
-          dialogTitle: 'Select $label',
-          type: (allowedExtensions != null && allowedExtensions!.isNotEmpty)
-              ? FileType.custom
-              : FileType.any,
-          allowedExtensions: allowedExtensions,
-        );
-        selected = res?.files.single.path;
-      case PickerMode.saveFile:
-        selected = await FilePicker.saveFile(
-          dialogTitle: 'Save $label',
-          fileName: suggestedFileName ?? 'output.nii',
-        );
+    try {
+      switch (mode) {
+        case PickerMode.pickDirectory:
+          selected = await FilePicker.getDirectoryPath(
+            dialogTitle: 'Select $label',
+            lockParentWindow: !Platform.isMacOS,
+          );
+        case PickerMode.openFile:
+          final res = await FilePicker.pickFiles(
+            dialogTitle: 'Select $label',
+            type: (allowedExtensions != null && allowedExtensions!.isNotEmpty)
+                ? FileType.custom
+                : FileType.any,
+            allowedExtensions: allowedExtensions,
+            lockParentWindow: !Platform.isMacOS,
+          );
+          selected = res?.files.single.path;
+        case PickerMode.saveFile:
+          selected = await FilePicker.saveFile(
+            dialogTitle: 'Save $label',
+            fileName: suggestedFileName ?? 'output.nii',
+            lockParentWindow: !Platform.isMacOS,
+          );
+      }
+    } finally {
+      _pathPickerBusy = false;
     }
     if (selected != null && selected.isNotEmpty) {
       controller.text = selected;

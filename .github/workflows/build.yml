@@ -226,12 +226,67 @@ jobs:
         if: env.HAS_SIGNPATH == 'true' && (startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch')
         shell: pwsh
         run: |
+          $dest = "build\windows\x64\runner\Release"
           $zip = Get-ChildItem -Path "dist\signed-windows" -Filter "*.zip" -Recurse | Select-Object -First 1
           if ($zip) {
             Copy-Item $zip.FullName "dist\CCSfMRIStudio-windows-x64.zip" -Force
+            Expand-Archive -Path $zip.FullName -DestinationPath $dest -Force
           } else {
             Compress-Archive -Path "dist\signed-windows\*" -DestinationPath "dist\CCSfMRIStudio-windows-x64.zip" -Force
+            Copy-Item -Path "dist\signed-windows\*" -Destination $dest -Recurse -Force
           }
+
+      - name: Build Windows installer (Inno Setup)
+        shell: pwsh
+        run: |
+          iscc /DAppVersion="${{ needs.validate-release.outputs.version }}" `
+            /F"CCSfMRIStudio-Installer" windows\installer.iss
+          if (-not (Test-Path "dist\CCSfMRIStudio-Installer.exe")) { exit 1 }
+
+      - name: Upload unsigned Windows installer for SignPath
+        id: upload-unsigned-installer
+        if: env.HAS_SIGNPATH == 'true' && (startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch')
+        uses: actions/upload-artifact@v7
+        with:
+          name: windows-installer-unsigned
+          path: dist\CCSfMRIStudio-Installer.exe
+          archive: false
+          if-no-files-found: error
+          retention-days: 1
+
+      - name: Sign Windows installer via SignPath
+        if: env.HAS_SIGNPATH == 'true' && (startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch')
+        uses: signpath/github-action-submit-signing-request@v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ secrets.SIGNPATH_ORG_ID }}
+          project-slug: ccs-fmri-studio
+          signing-policy-slug: release-signing
+          artifact-configuration-slug: installer
+          github-artifact-id: ${{ steps.upload-unsigned-installer.outputs.artifact-id }}
+          wait-for-completion: true
+          wait-for-completion-timeout-in-seconds: 1800
+          output-artifact-directory: dist\signed-installer
+          parameters: |
+            version: ${{ needs.validate-release.outputs.version }}
+
+      - name: Verify and stage signed Windows installer
+        if: env.HAS_SIGNPATH == 'true' && (startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch')
+        shell: pwsh
+        run: |
+          $signed = Get-ChildItem -Path "dist\signed-installer" -Filter "*.exe" -Recurse | Select-Object -First 1
+          if (-not $signed) {
+            $zip = Get-ChildItem -Path "dist\signed-installer" -Filter "*.zip" -Recurse | Select-Object -First 1
+            if ($zip) {
+              Expand-Archive -Path $zip.FullName -DestinationPath "dist\signed-installer-extracted" -Force
+              $signed = Get-ChildItem -Path "dist\signed-installer-extracted" -Filter "*.exe" -Recurse | Select-Object -First 1
+            }
+          }
+          if (-not $signed) { throw "Signed installer executable not found in dist\signed-installer" }
+          Copy-Item $signed.FullName "dist\CCSfMRIStudio-Installer.exe" -Force
+          $sig = Get-AuthenticodeSignature "dist\CCSfMRIStudio-Installer.exe"
+          Write-Host "Installer signature status: $($sig.Status) ($($sig.SignerCertificate.Subject))"
+          if ($sig.Status -ne "Valid") { throw "Expected Valid Authenticode signature, got $($sig.Status)" }
 
       - name: Build Microsoft Store MSIX package
         shell: pwsh
@@ -253,10 +308,18 @@ jobs:
         with:
           name: CCSfMRIStudio-windows
           path: |
+            dist\CCSfMRIStudio-Installer.exe
             dist\CCSfMRIStudio-windows-x64.zip
-            dist\CCSfMRIStudio-windows-x64.msix
           if-no-files-found: error
           retention-days: 14
+
+      - name: Upload Microsoft Store MSIX artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: CCSfMRIStudio-windows-msix-store
+          path: dist\CCSfMRIStudio-windows-x64.msix
+          if-no-files-found: error
+          retention-days: 90
 
   build-linux:
     name: Linux
@@ -390,8 +453,8 @@ jobs:
           cd dist
           FILES=(
             CCSfMRIStudio-macos.zip
+            CCSfMRIStudio-Installer.exe
             CCSfMRIStudio-windows-x64.zip
-            CCSfMRIStudio-windows-x64.msix
             CCSfMRIStudio-linux-x64.tar.gz
           )
           if [[ -f CCSfMRIStudio-macos.dmg ]]; then
@@ -407,8 +470,8 @@ jobs:
           prerelease: ${{ steps.release_info.outputs.prerelease == 'true' }}
           files: |
             dist/CCSfMRIStudio-macos.*
+            dist/CCSfMRIStudio-Installer.exe
             dist/CCSfMRIStudio-windows-x64.zip
-            dist/CCSfMRIStudio-windows-x64.msix
             dist/CCSfMRIStudio-linux-x64.tar.gz
             dist/SHA256SUMS.txt
           draft: false
