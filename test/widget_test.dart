@@ -19,7 +19,12 @@ void main() {
       tester.view.devicePixelRatio = 1.0;
       addTearDown(tester.view.reset);
 
-      await tester.pumpWidget(const CcsFmriStudioApp(enableRustProbe: false));
+      await tester.pumpWidget(
+        const CcsFmriStudioApp(
+          enableRustProbe: false,
+          enableSidecarProbe: false,
+        ),
+      );
 
       expect(find.text('CCS fMRI Studio'), findsOneWidget);
       expect(find.text('Pipeline Progress'), findsOneWidget);

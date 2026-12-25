@@ -55,6 +55,7 @@
 | **Linux (x86_64)** | Portable Desktop Bundle (`.tar.gz`) | [CCSfMRIStudio-linux-x64.tar.gz](https://github.com/CCS-NIMHANS/CCS_fMRIStudio/releases/latest/download/CCSfMRIStudio-linux-x64.tar.gz) |
 
 > 📦 Checksums (`SHA256SUMS.txt`) and release assets are published on the **[GitHub Releases Page](https://github.com/CCS-NIMHANS/CCS_fMRIStudio/releases/latest)**.
+> 🐍 **Zero-Code Standalone Setup:** On first use of preprocessing or DICOM conversion, CCS fMRI Studio automatically downloads and configures its own isolated Python 3.12 environment (`uv`, `ANTsPy`, `nilearn`, `nibabel`, `statsmodels`, and `dcm2niix`) inside Application Support / `%LOCALAPPDATA%` — no manual Python installation or environment setup is required, and existing system Python/Conda environments are never modified or conflicted with.
 > 🔐 Free Windows code signing provided by [SignPath.io](https://signpath.io/), certificate by [SignPath Foundation](https://signpath.org/) (see [Code Signing Policy](CODE_SIGNING_POLICY.md)).
 
 <details>

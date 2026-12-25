@@ -390,6 +390,7 @@ class BatchRunner {
           );
           final outDir =
               '${item.folderPath}${Platform.pathSeparator}raw_nifti';
+          final dicomLogs = <String>[];
           final code = await sidecarRunner.runSidecarModule(
             module: 'ccs_fmri_sidecar.dicom_convert',
             args: [
@@ -400,10 +401,16 @@ class BatchRunner {
               '--out',
               outDir,
             ],
-            onLog: (_) {},
+            onLog: (line) {
+              if (line.trim().isNotEmpty) {
+                dicomLogs.add(line.trim());
+                if (dicomLogs.length > 8) dicomLogs.removeAt(0);
+              }
+            },
           );
           if (code != 0) {
-            throw Exception('dcm2niix failed with exit code $code');
+            final tail = dicomLogs.isNotEmpty ? ' — ${dicomLogs.last}' : '';
+            throw Exception('dcm2niix failed with exit code $code$tail');
           }
           _refreshItemPaths(item, item.folderPath);
         }
@@ -442,13 +449,20 @@ class BatchRunner {
           if (config.applyLesionMaskIfPresent && item.lesionMaskPath.isNotEmpty) {
             args.addAll(['--lesion-mask', item.lesionMaskPath]);
           }
+          final preprocLogs = <String>[];
           final code = await sidecarRunner.runSidecarModule(
             module: 'ccs_fmri_sidecar.preprocess',
             args: args,
-            onLog: (_) {},
+            onLog: (line) {
+              if (line.trim().isNotEmpty) {
+                preprocLogs.add(line.trim());
+                if (preprocLogs.length > 8) preprocLogs.removeAt(0);
+              }
+            },
           );
           if (code != 0) {
-            throw Exception('ANTsPy preprocess failed with exit code $code');
+            final tail = preprocLogs.isNotEmpty ? ' — ${preprocLogs.last}' : '';
+            throw Exception('ANTsPy preprocess failed with exit code $code$tail');
           }
           _refreshItemPaths(item, item.folderPath);
         }
