@@ -4,7 +4,21 @@ All notable changes to **CCS_fMRIStudio** are documented in this file.
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-12-25
+
+Cross-platform Windows out-of-the-box reliability release, plus template, benchmark, and paired group-figure fixes.
+
+### Added
+- **Self-contained isolated Python 3.12 sidecar setup** (`SidecarManager`, `SidecarSetupDialog`): automatically provisions standalone `uv`, managed CPython 3.12, locked scientific dependencies (`uv.lock`), and `dcm2niix` inside `%LOCALAPPDATA%\CCS_fMRIStudio` / Application Support without touching system Python or Conda. Includes SHA-256 verification and environment stamp validation.
+
 ### Fixed
+- **Windows out-of-the-box compatibility**:
+  - Replaced POSIX-only `resource` usage with `psutil` peak RSS in `preprocess.py` and `benchmark_vs_nilearn.py`.
+  - Fixed `uv sync` flag conflict (`--managed-python` alongside `UV_PYTHON_PREFERENCE=only-managed`) and PowerShell `Expand-Archive` fallback argument binding in `SidecarManager`.
+  - Forced UTF-8 text reads in `pub_figures.py`, added `CCS_FMRI_DCM2NIIX_BIN` / `CCS_FMRI_TEMPLATES_DIR` environment overrides, and enabled `longPathAware` in `windows/runner/runner.exe.manifest`.
+  - Verified end-to-end on Windows 10 x64 vs. macOS Apple M4 Pro (brain-mask Dice `0.996`, WM Dice `0.962`, CSF Dice `0.948`, `t1w_mni` `r = 0.998`, FD `r = 0.9999`, 400-ROI time-series median `r = 0.956`).
+- **`lesion_segment.py`**: switched from unbundled `resolve_template("mni152_adult")` to `tf_templates.standard_space_files("MNI152NLin6Asym")` 2 mm files so lesion asymmetry segmentation works out of the box on both macOS and Windows.
+- **`benchmark_vs_nilearn.py`**: made `.nii.gz` trials optional when `bold_mni.nii.gz` is absent (default `write_gz=False`), guarded empty correlation arrays in 0-DOF runs, and handled missing `peak_rss_mb` cleanly on Windows.
 - Paired group publication figures now match rows by subject; previously they matched by row order, so after a run was
   excluded (e.g. low DOF) lines could join different subjects. Unmatched subjects are dropped and listed in
   `group_inclusion.json`; duplicate runs per subject in one group are an error. (The paired statistics in

@@ -1,4 +1,4 @@
-"""ANTsPy-based single-subject fMRI preprocessing CLI for CCS_fMRIStudio (v0.5.0).
+"""ANTsPy-based single-subject fMRI preprocessing CLI for CCS_fMRIStudio (v0.5.1).
 
 Pipeline (each step validated; the run aborts with a clear error instead of writing bad outputs):
  1. T1w N4 bias-field correction.
@@ -46,7 +46,7 @@ from ccs_fmri_sidecar.qc_report import write_qc_report
 from ccs_fmri_sidecar.templates import resolve_template
 from ccs_fmri_sidecar.tf_templates import DEFAULT_SPACE, standard_space_files
 
-PIPELINE_VERSION = "0.5.0"
+PIPELINE_VERSION = "0.5.1"
 
 
 class PreprocessingError(RuntimeError):
