@@ -1,4 +1,4 @@
-"""ANTsPy-based single-subject fMRI preprocessing CLI for CCS_fMRIStudio (v0.5.2).
+"""ANTsPy-based single-subject fMRI preprocessing CLI for CCS_fMRIStudio (v0.5.3).
 
 Pipeline (each step validated; the run aborts with a clear error instead of writing bad outputs):
  1. T1w N4 bias-field correction.
@@ -46,7 +46,7 @@ from ccs_fmri_sidecar.qc_report import write_qc_report
 from ccs_fmri_sidecar.templates import resolve_template
 from ccs_fmri_sidecar.tf_templates import DEFAULT_SPACE, standard_space_files
 
-PIPELINE_VERSION = "0.5.2"
+PIPELINE_VERSION = "0.5.3"
 
 
 class PreprocessingError(RuntimeError):
@@ -355,16 +355,33 @@ def _estimate_motion(bold: ants.ANTsImage, ref: ants.ANTsImage, work: Path, seed
     tx = [r[1] for r in res]
     quality = np.array([r[2] for r in res])
     failed = [int(r[0]) for r in res if r[2] < 0]
-    if failed:
+    max_outliers = max(1 if n >= 20 else 0, int(n * 0.10))
+    if len(failed) > max_outliers or len(failed) >= n:
         raise PreprocessingError(
-            f"Rigid motion estimation failed QC for {len(failed)} volume(s) {failed[:10]} after 8 attempts each "
-            "(no plausible registration). Inspect these volumes for artefacts or extreme motion."
+            f"Rigid motion estimation failed QC for {len(failed)}/{n} volume(s) {failed[:10]} after 8 attempts each "
+            f"(exceeds outlier tolerance of {max_outliers}). Inspect these volumes for artefacts or widespread corruption."
         )
-    return tx, {"n_retries": int(sum(r[3] for r in res)), "min_quality_r": float(quality.min()),
-                "median_quality_r": float(np.median(quality)), "workers": _n_workers()}
+    if failed:
+        valid_indices = [k for k in range(n) if res[k][2] >= 0]
+        for k in failed:
+            nearest = min(valid_indices, key=lambda v: abs(v - k))
+            tx[k] = tx[nearest]
+    valid_q = quality[quality >= 0]
+    return tx, {
+        "n_retries": int(sum(r[3] for r in res)),
+        "min_quality_r": float(valid_q.min()) if valid_q.size else -1.0,
+        "median_quality_r": float(np.median(valid_q)) if valid_q.size else -1.0,
+        "workers": _n_workers(),
+        "flagged_outlier_volumes": failed,
+        "n_flagged_outliers": len(failed),
+    }
 
 
-def _confounds_from_motion(motion_tx: list[list[str]], ants_fd: np.ndarray | None) -> pd.DataFrame:
+def _confounds_from_motion(
+    motion_tx: list[list[str]],
+    ants_fd: np.ndarray | None,
+    outlier_vols: list[int] | None = None,
+) -> pd.DataFrame:
     n_tp = len(motion_tx)
     trans = np.zeros((n_tp, 3))
     rot = np.zeros((n_tp, 3))
@@ -372,14 +389,20 @@ def _confounds_from_motion(motion_tx: list[list[str]], ants_fd: np.ndarray | Non
         rot[t], trans[t] = _motion_params(tx_files)
     if not (np.all(np.isfinite(trans)) and np.all(np.isfinite(rot))):
         raise PreprocessingError("Non-finite motion parameters")
-    if np.abs(trans).max() > 25.0 or np.abs(rot).max() > 0.5:
+    outlier_set = {int(i) for i in (outlier_vols or []) if 0 <= int(i) < n_tp}
+    valid_mask = np.array([i not in outlier_set for i in range(n_tp)], dtype=bool)
+    if np.any(valid_mask) and (
+        np.abs(trans[valid_mask]).max() > 25.0 or np.abs(rot[valid_mask]).max() > 0.5
+    ):
         raise PreprocessingError(
-            f"Implausible head motion (max |trans| {np.abs(trans).max():.1f} mm, max |rot| "
-            f"{np.degrees(np.abs(rot).max()):.1f} deg): motion correction probably failed."
+            f"Implausible head motion (max |trans| {np.abs(trans[valid_mask]).max():.1f} mm, max |rot| "
+            f"{np.degrees(np.abs(rot[valid_mask]).max()):.1f} deg): motion correction probably failed."
         )
     d_trans = np.vstack([np.zeros((1, 3)), np.diff(trans, axis=0)])
     d_rot = np.vstack([np.zeros((1, 3)), np.diff(rot, axis=0)])
     power_fd = np.sum(np.abs(d_trans), axis=1) + 50.0 * np.sum(np.abs(d_rot), axis=1)
+    for k in sorted(outlier_set):
+        power_fd[k] = max(float(power_fd[k]), 99.0)
     return pd.DataFrame({
         "trans_x": trans[:, 0], "trans_y": trans[:, 1], "trans_z": trans[:, 2],
         "rot_x": rot[:, 0], "rot_y": rot[:, 1], "rot_z": rot[:, 2],
@@ -561,6 +584,13 @@ def run_preprocessing(
         motion_tx, moco_qc = _estimate_motion(bold, bold_ref, work, seed, bold_np)
         if moco_qc["n_retries"]:
             warnings.append(f"Motion estimation: {moco_qc['n_retries']} re-registration attempt(s) after QC failure")
+        flagged = moco_qc.get("flagged_outlier_volumes") or []
+        if flagged:
+            warnings.append(
+                f"Motion estimation: {len(flagged)} extreme-motion/artefact volume(s) {flagged[:10]} "
+                "failed rigid QC (>20 mm or >15 deg); substituted nearest valid transform and flagged "
+                "FD=99.0 mm for guaranteed censoring in Step 4."
+            )
         bad = [k for k, tx in enumerate(motion_tx)
                if not tx or not all(Path(p).exists() and Path(p).stat().st_size > 0 for p in tx)]
         if bad:
@@ -568,7 +598,7 @@ def run_preprocessing(
                 f"Motion correction produced no valid transform for {len(bad)} volume(s) (first: {bad[:5]}). "
                 "This usually means the disk filled up or the volume is empty."
             )
-        confounds_df = _confounds_from_motion(motion_tx, None)
+        confounds_df = _confounds_from_motion(motion_tx, None, outlier_vols=flagged)
         confounds_df.to_csv(out_dir / "confounds.tsv", sep="\t", index=False)
         log_stage("bold_motion_estimation", t0)
 

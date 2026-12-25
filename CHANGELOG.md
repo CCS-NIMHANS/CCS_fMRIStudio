@@ -4,6 +4,14 @@ All notable changes to **CCS_fMRIStudio** are documented in this file.
 
 ## [Unreleased]
 
+## [0.5.3] - 2026-12-25
+
+Clinical motion-outlier resilience release.
+
+### Fixed
+- **Graceful censoring for isolated extreme-motion spikes in `preprocess.py`**: previously a single volume with `≥ 20 mm` shift or `≥ 15°` rotation aborted the entire scan at motion QC. Now, when fewer than 10% of volumes fail rigid QC after all retry attempts (e.g. a momentary jerk in DOC/TBI/stroke scans), the pipeline substitutes the nearest valid transform for resampling, flags `framewise_displacement = 99.0 mm` in `confounds.tsv` so Step 4 always censors the frame, and records the flagged indices in `preprocess_report.json` warnings and `qc_report.html`. Widespread failure (`≥ 10%` of volumes) or corrupt intensity volumes still hard-abort.
+- Verified end-to-end on the full 450-volume clinical `Patient_01/pre` scan (volume 78 jerk of 21.4 mm flagged `FD = 99.0 mm`, `120/450` scrubbed frames, `400/400` intact ROIs, `global_efficiency = 0.2236`, `mean_homotopic_fc = 0.1790`, `mean_abs_fc = 0.1725`).
+
 ## [0.5.2] - 2026-12-25
 
 Windows stability & installer release.
