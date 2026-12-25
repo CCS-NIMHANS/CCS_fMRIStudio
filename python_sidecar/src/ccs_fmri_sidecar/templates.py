@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 from pathlib import Path
 
 import nibabel as nib
@@ -11,7 +12,12 @@ import numpy as np
 from nilearn import datasets, image
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
-DEFAULT_TEMPLATES_DIR = REPO_ROOT / "assets" / "templates"
+_ENV_TEMPLATES_DIR = os.environ.get("CCS_FMRI_TEMPLATES_DIR")
+DEFAULT_TEMPLATES_DIR = (
+    Path(_ENV_TEMPLATES_DIR)
+    if (_ENV_TEMPLATES_DIR and Path(_ENV_TEMPLATES_DIR).is_dir())
+    else REPO_ROOT / "assets" / "templates"
+)
 
 
 def load_registry(templates_dir: Path = DEFAULT_TEMPLATES_DIR) -> dict:

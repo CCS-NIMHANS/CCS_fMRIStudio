@@ -16,7 +16,12 @@ import urllib.request
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
-BUNDLED_DIR = REPO_ROOT / "assets" / "templates"
+_ENV_TEMPLATES_DIR = os.environ.get("CCS_FMRI_TEMPLATES_DIR")
+BUNDLED_DIR = (
+    Path(_ENV_TEMPLATES_DIR)
+    if (_ENV_TEMPLATES_DIR and Path(_ENV_TEMPLATES_DIR).is_dir())
+    else REPO_ROOT / "assets" / "templates"
+)
 S3_BASE = "https://templateflow.s3.amazonaws.com"
 
 # Default analysis space: FSL MNI152 nonlinear 6th generation (MNI152NLin6Asym), the native

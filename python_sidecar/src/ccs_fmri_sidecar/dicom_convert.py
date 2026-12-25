@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import shutil
 import subprocess
 import tempfile
@@ -13,11 +14,12 @@ import nibabel as nib
 
 
 def _run_dcm2niix(dicom_dir: Path, out_dir: Path, prefix: str) -> list[Path]:
-    dcm2niix_bin = shutil.which("dcm2niix")
+    env_bin = os.environ.get("CCS_FMRI_DCM2NIIX_BIN")
+    dcm2niix_bin = env_bin if (env_bin and Path(env_bin).is_file()) else shutil.which("dcm2niix")
     if not dcm2niix_bin:
         raise RuntimeError(
-            "dcm2niix not found on PATH. Install it (e.g., `brew install dcm2niix`) "
-            "or bundle it with the sidecar."
+            "dcm2niix executable not found. Use the app's automatic sidecar setup "
+            "or install dcm2niix on your system PATH."
         )
     cmd = [
         dcm2niix_bin,

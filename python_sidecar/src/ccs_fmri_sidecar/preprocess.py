@@ -27,7 +27,6 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import resource
 import shutil
 import sys
 import tempfile
@@ -55,6 +54,12 @@ class PreprocessingError(RuntimeError):
 
 
 def _peak_rss_mb() -> float:
+    if sys.platform == "win32":
+        mem = psutil.Process(os.getpid()).memory_info()
+        peak = getattr(mem, "peak_wset", mem.rss)
+        return peak / (1024.0 * 1024.0)
+    import resource
+
     ru = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
     if sys.platform == "darwin":
         return ru / (1024.0 * 1024.0)

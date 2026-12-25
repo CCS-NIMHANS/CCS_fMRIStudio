@@ -63,6 +63,7 @@ flutter:
 
   assets:
     - assets/templates/registry.json
+    - python_sidecar/.python-version
     - python_sidecar/pyproject.toml
     - python_sidecar/README.md
     - python_sidecar/uv.lock

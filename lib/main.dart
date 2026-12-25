@@ -9,11 +9,13 @@ import 'package:ccs_fmri_studio/src/rust/api.dart' as rust_api;
 import 'package:ccs_fmri_studio/src/rust/frb_generated.dart';
 import 'package:ccs_fmri_studio/src/rust_loader.dart';
 import 'package:ccs_fmri_studio/src/session_state.dart';
+import 'package:ccs_fmri_studio/src/sidecar_manager.dart';
 import 'package:ccs_fmri_studio/src/update_checker.dart';
 import 'package:ccs_fmri_studio/widgets/batch_panel.dart';
 import 'package:ccs_fmri_studio/widgets/lesion_editor_panel.dart';
 import 'package:ccs_fmri_studio/widgets/path_picker_field.dart';
 import 'package:ccs_fmri_studio/widgets/results_dashboard.dart';
+import 'package:ccs_fmri_studio/widgets/sidecar_setup_dialog.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -30,9 +32,14 @@ Future<void> main() async {
 }
 
 class CcsFmriStudioApp extends StatelessWidget {
-  const CcsFmriStudioApp({super.key, this.enableRustProbe = true});
+  const CcsFmriStudioApp({
+    super.key,
+    this.enableRustProbe = true,
+    this.enableSidecarProbe = true,
+  });
 
   final bool enableRustProbe;
+  final bool enableSidecarProbe;
 
   @override
   Widget build(BuildContext context) {
@@ -48,15 +55,23 @@ class CcsFmriStudioApp extends StatelessWidget {
         ),
         scaffoldBackgroundColor: const Color(0xFF0F172A),
       ),
-      home: FmriWorkspacePage(enableRustProbe: enableRustProbe),
+      home: FmriWorkspacePage(
+        enableRustProbe: enableRustProbe,
+        enableSidecarProbe: enableSidecarProbe,
+      ),
     );
   }
 }
 
 class FmriWorkspacePage extends StatefulWidget {
-  const FmriWorkspacePage({super.key, this.enableRustProbe = true});
+  const FmriWorkspacePage({
+    super.key,
+    this.enableRustProbe = true,
+    this.enableSidecarProbe = true,
+  });
 
   final bool enableRustProbe;
+  final bool enableSidecarProbe;
 
   @override
   State<FmriWorkspacePage> createState() => _FmriWorkspacePageState();
@@ -109,6 +124,7 @@ class _FmriWorkspacePageState extends State<FmriWorkspacePage> {
   rust_api.EngineInfo? _engineInfo;
   String? _engineError;
   bool _checkingUpdates = false;
+  bool _sidecarBannerDismissed = false;
 
   // Live progress banner & elapsed timer
   bool _busy = false;
@@ -147,9 +163,37 @@ class _FmriWorkspacePageState extends State<FmriWorkspacePage> {
   void initState() {
     super.initState();
     _session.addListener(_syncControllersFromSession);
+    _session.sidecarManager.addListener(_onSidecarManagerChanged);
     if (widget.enableRustProbe) {
       _probeEngine();
     }
+    if (widget.enableSidecarProbe) {
+      unawaited(
+        _session.sidecarManager.checkStatus(
+          ensureProjectDir: _session.ensureSidecarProjectDir,
+        ),
+      );
+    }
+  }
+
+  void _onSidecarManagerChanged() {
+    if (!mounted) return;
+    final mgr = _session.sidecarManager;
+    if (mgr.phase == SidecarSetupPhase.settingUp && _busy) {
+      setState(() {
+        _taskStageLabel = 'First-time setup: ${mgr.stageMessage}';
+        _taskProgress = mgr.progress;
+      });
+    } else {
+      setState(() {});
+    }
+  }
+
+  Future<void> _openSidecarSetupDialog() async {
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => SidecarSetupDialog(session: _session),
+    );
   }
 
   void _syncControllersFromSession() {
@@ -230,6 +274,7 @@ class _FmriWorkspacePageState extends State<FmriWorkspacePage> {
   void dispose() {
     _taskTimer?.cancel();
     _session.removeListener(_syncControllersFromSession);
+    _session.sidecarManager.removeListener(_onSidecarManagerChanged);
     _session.dispose();
     _t1DicomCtrl.dispose();
     _boldDicomCtrl.dispose();
@@ -397,6 +442,13 @@ class _FmriWorkspacePageState extends State<FmriWorkspacePage> {
           () => _statusMessage = 'DICOM conversion failed (exit $code). See log.',
         );
       }
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _sidecarLog.add('Error: $e');
+          _statusMessage = 'DICOM conversion failed: $e';
+        });
+      }
     } finally {
       _stopActivity();
     }
@@ -493,6 +545,13 @@ class _FmriWorkspacePageState extends State<FmriWorkspacePage> {
         setState(
           () => _statusMessage = 'Preprocessing failed (exit $code). See Technical Log.',
         );
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _sidecarLog.add('Error: $e');
+          _statusMessage = 'Preprocessing failed: $e';
+        });
       }
     } finally {
       _stopActivity();
@@ -841,6 +900,8 @@ class _FmriWorkspacePageState extends State<FmriWorkspacePage> {
             label: Text(_checkingUpdates ? 'Checking…' : 'Updates'),
           ),
           const SizedBox(width: 8),
+          _buildSidecarStatusChip(),
+          const SizedBox(width: 8),
           Padding(
             padding: const EdgeInsets.only(right: 16),
             child: Chip(
@@ -866,6 +927,10 @@ class _FmriWorkspacePageState extends State<FmriWorkspacePage> {
             stepStates: [step1Ready, step2Ready, step3Ready, step4Ready, step5Ready],
             overallProgress: overallProgress,
           ),
+          if (!_sidecarBannerDismissed &&
+              (_session.sidecarManager.phase == SidecarSetupPhase.needsSetup ||
+                  _session.sidecarManager.phase == SidecarSetupPhase.error))
+            _buildSidecarSetupBanner(),
           if (_busy) _buildLiveActivityBanner(),
           Expanded(
             child: Row(
@@ -1085,6 +1150,103 @@ class _FmriWorkspacePageState extends State<FmriWorkspacePage> {
               backgroundColor: const Color(0xFF0F172A),
               color: const Color(0xFF2DD4BF),
             ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildSidecarStatusChip() {
+    final mgr = _session.sidecarManager;
+    final (Widget avatar, String label) = switch (mgr.phase) {
+      SidecarSetupPhase.ready => (
+        const Icon(Icons.check_circle, size: 16, color: Color(0xFF10B981)),
+        'Python ${SidecarManager.requiredPythonVersion} Ready',
+      ),
+      SidecarSetupPhase.settingUp => (
+        const SizedBox(
+          width: 14,
+          height: 14,
+          child: CircularProgressIndicator(strokeWidth: 2),
+        ),
+        'Setting up Python…',
+      ),
+      SidecarSetupPhase.needsSetup => (
+        const Icon(Icons.download_for_offline_outlined, size: 16, color: Colors.amber),
+        'Setup Python',
+      ),
+      SidecarSetupPhase.error => (
+        const Icon(Icons.warning_amber_rounded, size: 16, color: Color(0xFFEF4444)),
+        'Python Setup Issue',
+      ),
+      SidecarSetupPhase.checking || SidecarSetupPhase.unknown => (
+        const Icon(Icons.settings_suggest_outlined, size: 16, color: Color(0xFF94A3B8)),
+        'Python Sidecar',
+      ),
+    };
+    return ActionChip(
+      avatar: avatar,
+      label: Text(label),
+      onPressed: _openSidecarSetupDialog,
+    );
+  }
+
+  Widget _buildSidecarSetupBanner() {
+    final mgr = _session.sidecarManager;
+    final isError = mgr.phase == SidecarSetupPhase.error;
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+      decoration: BoxDecoration(
+        color: isError ? const Color(0xFF450A0A) : const Color(0xFF1E293B),
+        border: Border(
+          bottom: BorderSide(
+            color: isError ? const Color(0xFFEF4444) : const Color(0xFFF59E0B),
+          ),
+        ),
+      ),
+      child: Row(
+        children: [
+          Icon(
+            isError ? Icons.error_outline : Icons.auto_fix_high,
+            size: 18,
+            color: isError ? const Color(0xFFFCA5A5) : const Color(0xFFFCD34D),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              isError
+                  ? 'Automatic Python 3.12 sidecar setup needs attention. ${mgr.lastError ?? ''}'
+                  : 'First-time setup: CCS fMRI Studio can automatically install its own isolated Python 3.12 & neuroimaging libraries (no manual Python installation needed).',
+              style: const TextStyle(fontSize: 12.5, color: Color(0xFFE2E8F0)),
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+          const SizedBox(width: 12),
+          FilledButton.tonalIcon(
+            onPressed: () {
+              unawaited(
+                mgr.ensureReady(
+                  ensureProjectDir: _session.ensureSidecarProjectDir,
+                  forceReinstall: isError,
+                  requireDcm2niix: true,
+                ),
+              );
+              _openSidecarSetupDialog();
+            },
+            icon: const Icon(Icons.download_for_offline_outlined, size: 16),
+            label: Text(isError ? 'Retry Setup' : 'Set Up Automatically'),
+          ),
+          const SizedBox(width: 8),
+          TextButton(
+            onPressed: _openSidecarSetupDialog,
+            child: const Text('Details'),
+          ),
+          IconButton(
+            tooltip: 'Dismiss',
+            icon: const Icon(Icons.close, size: 16),
+            onPressed: () => setState(() => _sidecarBannerDismissed = true),
           ),
         ],
       ),

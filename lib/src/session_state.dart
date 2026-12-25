@@ -1,8 +1,12 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data' show BytesBuilder, Uint8List;
 
+import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart' show rootBundle;
+
+import 'package:ccs_fmri_studio/src/sidecar_manager.dart';
 
 enum DetectedDatasetKind { preprocessed, rawNifti, rawDicom, empty }
 
@@ -60,6 +64,7 @@ class FmriSessionState extends ChangeNotifier {
 
   static const List<String> _bundledAssets = [
     'assets/templates/registry.json',
+    'python_sidecar/.python-version',
     'python_sidecar/pyproject.toml',
     'python_sidecar/README.md',
     'python_sidecar/uv.lock',
@@ -98,6 +103,13 @@ class FmriSessionState extends ChangeNotifier {
 
   String? sidecarDirOverride;
   FolderScanResult? lastScan;
+  final SidecarManager sidecarManager = SidecarManager();
+
+  @override
+  void dispose() {
+    sidecarManager.dispose();
+    super.dispose();
+  }
 
   void reset() {
     t1DicomDir = '';
@@ -455,127 +467,71 @@ class FmriSessionState extends ChangeNotifier {
     final baseDir = Directory(
       '${supportRoot.path}${Platform.pathSeparator}CCS_fMRIStudio',
     );
-    final marker = File(
-      '${baseDir.path}${Platform.pathSeparator}.bundle_version',
+    final fingerprintMarker = File(
+      '${baseDir.path}${Platform.pathSeparator}.bundle_fingerprint',
     );
     final sidecarDir = Directory(
       '${baseDir.path}${Platform.pathSeparator}python_sidecar',
     );
-    if (marker.existsSync() &&
-        marker.readAsStringSync().trim() == bundleVersion &&
-        sidecarDir.existsSync()) {
-      return sidecarDir.path;
-    }
 
     try {
+      final loadedAssets = <String, Uint8List>{};
+      final hashInput = BytesBuilder(copy: false);
+      hashInput.add(utf8.encode(bundleVersion));
       for (final assetPath in _bundledAssets) {
         final data = await rootBundle.load(assetPath);
+        final bytes = data.buffer.asUint8List(
+          data.offsetInBytes,
+          data.lengthInBytes,
+        );
+        loadedAssets[assetPath] = bytes;
+        hashInput.add(utf8.encode(assetPath));
+        hashInput.add(bytes);
+      }
+      final fingerprint = sha256.convert(hashInput.takeBytes()).toString();
+
+      final registryFile = File(
+        '${baseDir.path}${Platform.pathSeparator}assets${Platform.pathSeparator}templates${Platform.pathSeparator}registry.json',
+      );
+      if (fingerprintMarker.existsSync() &&
+          fingerprintMarker.readAsStringSync().trim() == fingerprint &&
+          sidecarDir.existsSync() &&
+          File('${sidecarDir.path}${Platform.pathSeparator}pyproject.toml')
+              .existsSync() &&
+          registryFile.existsSync()) {
+        return sidecarDir.path;
+      }
+
+      for (final entry in loadedAssets.entries) {
         final outPath =
-            '${baseDir.path}${Platform.pathSeparator}${assetPath.replaceAll('/', Platform.pathSeparator)}';
+            '${baseDir.path}${Platform.pathSeparator}${entry.key.replaceAll('/', Platform.pathSeparator)}';
         final outFile = File(outPath);
         outFile.parent.createSync(recursive: true);
-        outFile.writeAsBytesSync(
-          data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes),
-          flush: true,
-        );
+        outFile.writeAsBytesSync(entry.value, flush: true);
       }
-      marker.writeAsStringSync(bundleVersion, flush: true);
+      fingerprintMarker.writeAsStringSync(fingerprint, flush: true);
       return sidecarDir.path;
     } catch (_) {
       return null;
     }
   }
 
-  static Directory? _appSupportBaseDir() {
-    final env = Platform.environment;
-    if (Platform.isMacOS) {
-      final home = env['HOME'];
-      if (home == null || home.isEmpty) return null;
-      return Directory('$home/Library/Application Support');
-    }
-    if (Platform.isWindows) {
-      final appData = env['LOCALAPPDATA'] ?? env['APPDATA'];
-      if (appData == null || appData.isEmpty) return null;
-      return Directory(appData);
-    }
-    final xdg = env['XDG_DATA_HOME'];
-    if (xdg != null && xdg.isNotEmpty) return Directory(xdg);
-    final home = env['HOME'];
-    if (home == null || home.isEmpty) return null;
-    return Directory('$home/.local/share');
-  }
+  static Directory? _appSupportBaseDir() =>
+      SidecarManager.defaultAppSupportBaseDir();
 
-  static String? findUvExecutable() {
-    final home = Platform.environment['HOME'] ??
-        Platform.environment['USERPROFILE'] ??
-        '';
-    final candidates = <String>[
-      if (home.isNotEmpty && !Platform.isWindows) '$home/.local/bin/uv',
-      if (home.isNotEmpty && !Platform.isWindows) '$home/.cargo/bin/uv',
-      if (home.isNotEmpty && Platform.isWindows)
-        '$home\\.local\\bin\\uv.exe',
-      if (Platform.isMacOS) '/opt/homebrew/bin/uv',
-      if (!Platform.isWindows) '/usr/local/bin/uv',
-      if (Platform.isWindows) 'uv.exe',
-      'uv',
-    ];
-    for (final c in candidates) {
-      if (c == 'uv' || c == 'uv.exe') return c;
-      if (File(c).existsSync()) return c;
-    }
-    return null;
-  }
-
-  /// Streams a Python sidecar module via `uv run` and returns the exit code.
+  /// Streams a Python sidecar module using the self-contained Python 3.12
+  /// environment managed by [sidecarManager] and returns the exit code.
   Future<int> runSidecarModule({
     required String module,
     required List<String> args,
     required void Function(String line) onLog,
-  }) async {
-    final sidecarDir = await ensureSidecarProjectDir();
-    if (sidecarDir == null) {
-      onLog(
-        'Error: Could not locate or extract python_sidecar/. Check bundled assets.',
-      );
-      return -1;
-    }
-    final uvBin = findUvExecutable();
-    if (uvBin == null) {
-      onLog(
-        'Error: `uv` binary not found. Install uv from https://docs.astral.sh/uv/ or add it to PATH.',
-      );
-      return -1;
-    }
-
-    final home = Platform.environment['HOME'] ?? '';
-    final pathEnv = Platform.environment['PATH'] ?? '';
-    final sep = Platform.isWindows ? ';' : ':';
-    final extraParts = <String>[
-      if (home.isNotEmpty && !Platform.isWindows) '$home/.local/bin',
-      if (Platform.isMacOS) '/opt/homebrew/bin',
-      if (!Platform.isWindows) '/usr/local/bin',
-      if (pathEnv.isNotEmpty) pathEnv,
-    ];
-
-    final proc = await Process.start(
-      uvBin,
-      ['run', '--directory', sidecarDir, 'python', '-m', module, ...args],
-      environment: {'PATH': extraParts.join(sep)},
+  }) {
+    return sidecarManager.runModule(
+      ensureProjectDir: ensureSidecarProjectDir,
+      module: module,
+      args: args,
+      onLog: onLog,
     );
-
-    final outDone = proc.stdout
-        .transform(utf8.decoder)
-        .transform(const LineSplitter())
-        .listen(onLog)
-        .asFuture<void>();
-    final errDone = proc.stderr
-        .transform(utf8.decoder)
-        .transform(const LineSplitter())
-        .listen(onLog)
-        .asFuture<void>();
-    final code = await proc.exitCode;
-    await Future.wait([outDone, errDone]);
-    return code;
   }
 
   static List<Directory> _collectCandidateDirs(

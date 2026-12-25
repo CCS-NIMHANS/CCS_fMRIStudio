@@ -51,7 +51,7 @@ def _read(path: Path) -> np.ndarray:
 
 def _networks(labels_json: Path | None, n: int) -> np.ndarray:
     if labels_json and labels_json.exists():
-        labels = [l for l in json.loads(labels_json.read_text()) if str(l).lower() != "background"]
+        labels = [l for l in json.loads(labels_json.read_text(encoding="utf-8")) if str(l).lower() != "background"]
         if len(labels) == n:
             out = []
             for l in labels:
@@ -97,7 +97,7 @@ def _acw0(x: np.ndarray, tr: float) -> float:
 # ----------------------------------------------------------------------------------------------
 def subject_figures(results_dir: Path, out: Path, bold_mni: Path | None, labels_json: Path | None) -> list:
     man: list = []
-    summ = json.loads((results_dir / "biomarkers_summary.json").read_text()) if (results_dir / "biomarkers_summary.json").exists() else {}
+    summ = json.loads((results_dir / "biomarkers_summary.json").read_text(encoding="utf-8")) if (results_dir / "biomarkers_summary.json").exists() else {}
     tr = float(summ.get("tr_sec", 2.0))
     pre = bold_mni.parent if bold_mni else None
     if labels_json is None and pre and (pre / "schaefer400_labels.json").exists():
@@ -207,7 +207,7 @@ def subject_figures(results_dir: Path, out: Path, bold_mni: Path | None, labels_
     sz_p = results_dir / "nilearn_stats" / "seed_zmap.nii.gz"
     if sz_p.exists():
         from nilearn import plotting
-        sj = json.loads((results_dir / "nilearn_stats" / "seed_glm_summary.json").read_text())
+        sj = json.loads((results_dir / "nilearn_stats" / "seed_glm_summary.json").read_text(encoding="utf-8"))
         fig = plt.figure(figsize=(7.2, 2.4))
         plotting.plot_glass_brain(str(sz_p), threshold=sj.get("threshold_z") or 3.1, display_mode="lzry", plot_abs=False,
                                   cmap="cold_hot", colorbar=True, figure=fig,
@@ -222,7 +222,7 @@ def subject_figures(results_dir: Path, out: Path, bold_mni: Path | None, labels_
 def _dof(results_dir: Path) -> float:
     p = results_dir / "biomarkers_summary.json"
     try:
-        return float(json.loads(p.read_text()).get("dof_remaining", np.inf))
+        return float(json.loads(p.read_text(encoding="utf-8")).get("dof_remaining", np.inf))
     except Exception:
         return np.inf
 

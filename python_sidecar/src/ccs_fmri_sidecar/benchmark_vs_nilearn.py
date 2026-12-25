@@ -19,6 +19,16 @@ from nilearn import image, maskers, signal
 
 
 def _peak_rss_mb_self() -> float:
+    if sys.platform == "win32":
+        try:
+            import os
+            import psutil
+
+            mem = psutil.Process(os.getpid()).memory_info()
+            peak = getattr(mem, "peak_wset", mem.rss)
+            return peak / (1024.0 * 1024.0)
+        except Exception:
+            return 0.0
     import resource
 
     ru = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
