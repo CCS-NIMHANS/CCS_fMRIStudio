@@ -117,6 +117,7 @@ fn wire__crate__api__compute_cached_dynamics_impl(
             let api_low_hz = <f64>::sse_decode(&mut deserializer);
             let api_high_hz = <f64>::sse_decode(&mut deserializer);
             let api_out_dir = <Option<String>>::sse_decode(&mut deserializer);
+            let api_use_longest_clean_segment = <bool>::sse_decode(&mut deserializer);
             deserializer.end();
             move |context| {
                 transform_result_sse::<_, flutter_rust_bridge::for_generated::anyhow::Error>(
@@ -127,6 +128,7 @@ fn wire__crate__api__compute_cached_dynamics_impl(
                             api_low_hz,
                             api_high_hz,
                             api_out_dir,
+                            api_use_longest_clean_segment,
                         )?;
                         std::result::Result::Ok(output_ok)
                     })(),
@@ -749,6 +751,10 @@ impl SseDecode for crate::api::DynamicsSummaryDto {
         let mut var_highHz = <f64>::sse_decode(deserializer);
         let mut var_windowLen = <u32>::sse_decode(deserializer);
         let mut var_step = <u32>::sse_decode(deserializer);
+        let mut var_segmentStart = <u32>::sse_decode(deserializer);
+        let mut var_segmentLen = <u32>::sse_decode(deserializer);
+        let mut var_maxContiguousScrubbed = <u32>::sse_decode(deserializer);
+        let mut var_segmentNote = <String>::sse_decode(deserializer);
         let mut var_acw0Mean = <f64>::sse_decode(deserializer);
         let mut var_acw50Mean = <f64>::sse_decode(deserializer);
         let mut var_aucRectMean = <f64>::sse_decode(deserializer);
@@ -774,6 +780,10 @@ impl SseDecode for crate::api::DynamicsSummaryDto {
             high_hz: var_highHz,
             window_len: var_windowLen,
             step: var_step,
+            segment_start: var_segmentStart,
+            segment_len: var_segmentLen,
+            max_contiguous_scrubbed: var_maxContiguousScrubbed,
+            segment_note: var_segmentNote,
             acw0_mean: var_acw0Mean,
             acw50_mean: var_acw50Mean,
             auc_rect_mean: var_aucRectMean,
@@ -1266,12 +1276,18 @@ impl SseDecode for crate::api::RoiTimeseriesDetailDto {
         let mut var_trSec = <f64>::sse_decode(deserializer);
         let mut var_fdTrace = <Vec<f32>>::sse_decode(deserializer);
         let mut var_scrubbedIndices = <Vec<u32>>::sse_decode(deserializer);
+        let mut var_maxContiguousScrubbed = <u32>::sse_decode(deserializer);
+        let mut var_longestCleanStart = <u32>::sse_decode(deserializer);
+        let mut var_longestCleanLen = <u32>::sse_decode(deserializer);
         let mut var_traces = <Vec<crate::api::RoiTraceDto>>::sse_decode(deserializer);
         let mut var_pairwise = <Option<crate::api::PairwiseCouplingDto>>::sse_decode(deserializer);
         return crate::api::RoiTimeseriesDetailDto {
             tr_sec: var_trSec,
             fd_trace: var_fdTrace,
             scrubbed_indices: var_scrubbedIndices,
+            max_contiguous_scrubbed: var_maxContiguousScrubbed,
+            longest_clean_start: var_longestCleanStart,
+            longest_clean_len: var_longestCleanLen,
             traces: var_traces,
             pairwise: var_pairwise,
         };
@@ -1288,6 +1304,7 @@ impl SseDecode for crate::api::RoiTraceDto {
         let mut var_varianceRemovedPct = <f64>::sse_decode(deserializer);
         let mut var_rawZ = <Vec<f32>>::sse_decode(deserializer);
         let mut var_cleanZ = <Vec<f32>>::sse_decode(deserializer);
+        let mut var_cleanHpZ = <Vec<f32>>::sse_decode(deserializer);
         let mut var_psdFreqs = <Vec<f32>>::sse_decode(deserializer);
         let mut var_rawPsd = <Vec<f32>>::sse_decode(deserializer);
         let mut var_cleanPsd = <Vec<f32>>::sse_decode(deserializer);
@@ -1299,6 +1316,7 @@ impl SseDecode for crate::api::RoiTraceDto {
             variance_removed_pct: var_varianceRemovedPct,
             raw_z: var_rawZ,
             clean_z: var_cleanZ,
+            clean_hp_z: var_cleanHpZ,
             psd_freqs: var_psdFreqs,
             raw_psd: var_rawPsd,
             clean_psd: var_cleanPsd,
@@ -1469,6 +1487,10 @@ impl flutter_rust_bridge::IntoDart for crate::api::DynamicsSummaryDto {
             self.high_hz.into_into_dart().into_dart(),
             self.window_len.into_into_dart().into_dart(),
             self.step.into_into_dart().into_dart(),
+            self.segment_start.into_into_dart().into_dart(),
+            self.segment_len.into_into_dart().into_dart(),
+            self.max_contiguous_scrubbed.into_into_dart().into_dart(),
+            self.segment_note.into_into_dart().into_dart(),
             self.acw0_mean.into_into_dart().into_dart(),
             self.acw50_mean.into_into_dart().into_dart(),
             self.auc_rect_mean.into_into_dart().into_dart(),
@@ -1783,6 +1805,9 @@ impl flutter_rust_bridge::IntoDart for crate::api::RoiTimeseriesDetailDto {
             self.tr_sec.into_into_dart().into_dart(),
             self.fd_trace.into_into_dart().into_dart(),
             self.scrubbed_indices.into_into_dart().into_dart(),
+            self.max_contiguous_scrubbed.into_into_dart().into_dart(),
+            self.longest_clean_start.into_into_dart().into_dart(),
+            self.longest_clean_len.into_into_dart().into_dart(),
             self.traces.into_into_dart().into_dart(),
             self.pairwise.into_into_dart().into_dart(),
         ]
@@ -1811,6 +1836,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::RoiTraceDto {
             self.variance_removed_pct.into_into_dart().into_dart(),
             self.raw_z.into_into_dart().into_dart(),
             self.clean_z.into_into_dart().into_dart(),
+            self.clean_hp_z.into_into_dart().into_dart(),
             self.psd_freqs.into_into_dart().into_dart(),
             self.raw_psd.into_into_dart().into_dart(),
             self.clean_psd.into_into_dart().into_dart(),
@@ -1901,6 +1927,10 @@ impl SseEncode for crate::api::DynamicsSummaryDto {
         <f64>::sse_encode(self.high_hz, serializer);
         <u32>::sse_encode(self.window_len, serializer);
         <u32>::sse_encode(self.step, serializer);
+        <u32>::sse_encode(self.segment_start, serializer);
+        <u32>::sse_encode(self.segment_len, serializer);
+        <u32>::sse_encode(self.max_contiguous_scrubbed, serializer);
+        <String>::sse_encode(self.segment_note, serializer);
         <f64>::sse_encode(self.acw0_mean, serializer);
         <f64>::sse_encode(self.acw50_mean, serializer);
         <f64>::sse_encode(self.auc_rect_mean, serializer);
@@ -2234,6 +2264,9 @@ impl SseEncode for crate::api::RoiTimeseriesDetailDto {
         <f64>::sse_encode(self.tr_sec, serializer);
         <Vec<f32>>::sse_encode(self.fd_trace, serializer);
         <Vec<u32>>::sse_encode(self.scrubbed_indices, serializer);
+        <u32>::sse_encode(self.max_contiguous_scrubbed, serializer);
+        <u32>::sse_encode(self.longest_clean_start, serializer);
+        <u32>::sse_encode(self.longest_clean_len, serializer);
         <Vec<crate::api::RoiTraceDto>>::sse_encode(self.traces, serializer);
         <Option<crate::api::PairwiseCouplingDto>>::sse_encode(self.pairwise, serializer);
     }
@@ -2249,6 +2282,7 @@ impl SseEncode for crate::api::RoiTraceDto {
         <f64>::sse_encode(self.variance_removed_pct, serializer);
         <Vec<f32>>::sse_encode(self.raw_z, serializer);
         <Vec<f32>>::sse_encode(self.clean_z, serializer);
+        <Vec<f32>>::sse_encode(self.clean_hp_z, serializer);
         <Vec<f32>>::sse_encode(self.psd_freqs, serializer);
         <Vec<f32>>::sse_encode(self.raw_psd, serializer);
         <Vec<f32>>::sse_encode(self.clean_psd, serializer);

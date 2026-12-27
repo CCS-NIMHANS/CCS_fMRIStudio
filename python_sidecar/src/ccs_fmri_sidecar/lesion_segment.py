@@ -117,24 +117,57 @@ def segment_lesion(
             fixed=t1_n4, moving=sec_ants, type_of_transform="Rigid"
         )["warpedmovout"]
 
+    # Auto-detect sibling brain mask (or derive one via 2 mm template brain extraction)
+    # so scalp, dura, and skull are never scored as lesions.
+    std = standard_space_files(DEFAULT_SPACE)
+    mni = ants.image_read(str(std["t1w_2mm"]), pixeltype="float")
+    mni_mask_img = ants.image_read(str(std["brain_mask_2mm"]), pixeltype="float")
+    native_bmask: ants.ANTsImage | None = None
+    for cand_name in ("t1w_brain_mask.nii.gz", "t1w_brain_mask.nii"):
+        cp = t1_path.parent / cand_name
+        if cp.is_file():
+            cand = ants.image_read(str(cp), pixeltype="float")
+            if tuple(cand.shape) == tuple(t1_n4.shape):
+                native_bmask = cand
+                break
+    if native_bmask is None:
+        bx_reg = ants.registration(fixed=mni, moving=t1_n4, type_of_transform="antsRegistrationSyNQuick[s]")
+        inv_tx = list(bx_reg["invtransforms"])
+        inv_flags = [p.endswith(".mat") for p in inv_tx]
+        prob = ants.apply_transforms(
+            fixed=t1_n4,
+            moving=mni_mask_img,
+            transformlist=inv_tx,
+            interpolator="linear",
+            whichtoinvert=inv_flags,
+        )
+        bm_arr = ndimage.binary_fill_holes(ndimage.binary_closing(prob.numpy() > 0.5, iterations=2))
+        native_bmask = t1_n4.new_image_like(bm_arr.astype(np.float32))
+    native_bmask_eroded = t1_n4.new_image_like(
+        ndimage.binary_erosion(native_bmask.numpy() > 0.5, iterations=2).astype(np.float32)
+    )
+
     if onnx_model is not None:
         raw_mask = _run_onnx_inference(
             onnx_model, t1_n4.numpy(), flair_reg.numpy() if flair_reg is not None else None
         )
+        raw_mask = ((raw_mask > 0) & (native_bmask.numpy() > 0.5)).astype(np.uint8)
         method = f"onnx:{onnx_model.name}"
         asym_native = np.zeros_like(t1_n4.numpy(), dtype=np.float32)
     else:
-        # Affine-align T1w (+ optional FLAIR) to symmetric MNI152 midline before X-flip comparison.
-        std = standard_space_files(DEFAULT_SPACE)
-        mni = ants.image_read(str(std["t1w_2mm"]), pixeltype="float")
-        mni_bmask_arr = ndimage.binary_erosion(
-            nib.load(str(std["brain_mask_2mm"])).get_fdata() > 0.5, iterations=1
-        )
-
-        rigid_mid = ants.registration(fixed=mni, moving=t1_n4, type_of_transform="Affine")
+        # Affine-align skull-stripped T1w (+ optional FLAIR) to symmetric MNI152 midline before X-flip comparison.
+        mni_bmask_arr = ndimage.binary_erosion(mni_mask_img.numpy() > 0.5, iterations=2)
+        t1_brain = t1_n4 * native_bmask
+        rigid_mid = ants.registration(fixed=mni * mni_mask_img, moving=t1_brain, type_of_transform="Affine")
         t1_sym = rigid_mid["warpedmovout"]
+        bmask_sym = ants.apply_transforms(
+            fixed=mni,
+            moving=native_bmask_eroded,
+            transformlist=rigid_mid["fwdtransforms"],
+            interpolator="nearestNeighbor",
+        ).numpy() > 0.5
         t1_sym_smooth = ants.smooth_image(t1_sym, 2.5)
-        fg_sym = mni_bmask_arr & (t1_sym.numpy() > 0)
+        fg_sym = mni_bmask_arr & bmask_sym & (t1_sym.numpy() > 0)
         z_t1 = _robust_z_asymmetry(t1_sym_smooth.numpy(), fg_sym, sign=1.0)
 
         if flair_reg is not None:
@@ -167,7 +200,7 @@ def segment_lesion(
             whichtoinvert=[True],
             interpolator="linear",
         )
-        raw_mask = raw_native.numpy() > 0.5
+        raw_mask = (raw_native.numpy() > 0.5) & (native_bmask_eroded.numpy() > 0.5)
         asym_native = asym_native_img.numpy()
 
     clean_mask = _remove_small_islands(raw_mask, min_voxels=min_island_voxels)
@@ -184,6 +217,19 @@ def segment_lesion(
     summary["z_threshold"] = z_threshold
     summary["lesion_mask_path"] = str(mask_path)
     summary["asymmetry_map_path"] = str(asym_path)
+    warn_parts: list[str] = []
+    if summary["volume_ml"] > 250.0:
+        warn_parts.append(
+            f"Implausibly large pre-mask ({summary['volume_ml']:.1f} mL > 250 mL). "
+            "Review and manually refine before using for cost-function masking."
+        )
+    if onnx_model is None and flair_reg is None:
+        warn_parts.append(
+            "Heuristic T1-only asymmetry pre-mask (no FLAIR/T2w or ONNX model). "
+            "May include normal sulcal/ventricular asymmetry — always inspect and edit manually."
+        )
+    if warn_parts:
+        summary["warning"] = " ".join(warn_parts)
 
     (out_dir / "lesion_summary.json").write_text(
         json.dumps(summary, indent=2), encoding="utf-8"

@@ -543,6 +543,7 @@ class BatchRunner {
               lowHz: config.lowHz,
               highHz: config.highHz,
               outDir: item.resultsDir,
+              useLongestCleanSegment: false,
             );
             item.acw0Mean = dyn.acw0Mean;
             item.acw50Mean = dyn.acw50Mean;

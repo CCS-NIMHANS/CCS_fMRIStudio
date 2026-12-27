@@ -460,14 +460,54 @@ class _LesionEditorPanelState extends State<LesionEditorPanel> {
                           ),
                           const SizedBox(width: 8),
                           Expanded(
-                            child: FilledButton.icon(
-                              onPressed: _busy ? null : _autoSegment,
-                              icon: const Icon(Icons.auto_fix_high),
-                              label: const Text('Auto-Segment'),
+                            child: Tooltip(
+                              message:
+                                  'Heuristic left–right intensity asymmetry inside the eroded brain mask. Always inspect and manually refine before using as a clinical lesion mask.',
+                              child: FilledButton.icon(
+                                onPressed: _busy ? null : _autoSegment,
+                                icon: const Icon(Icons.auto_fix_high),
+                                label: const Text('Asymmetry Pre-Mask'),
+                              ),
                             ),
                           ),
                         ],
                       ),
+                      if ((_lesionSummary != null &&
+                              _lesionSummary!.volumeMl > 250) ||
+                          (_lesionSummary != null &&
+                              _flairController.text.trim().isEmpty)) ...[
+                        const SizedBox(height: 10),
+                        Container(
+                          padding: const EdgeInsets.all(10),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFF451A03),
+                            borderRadius: BorderRadius.circular(8),
+                            border: Border.all(color: const Color(0xFFF59E0B)),
+                          ),
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              const Icon(
+                                Icons.warning_amber_rounded,
+                                size: 18,
+                                color: Color(0xFFFCD34D),
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Text(
+                                  _lesionSummary!.volumeMl > 250
+                                      ? 'Large pre-mask (${_lesionSummary!.volumeMl.toStringAsFixed(1)} mL > 250 mL). Asymmetry heuristics can over-segment atrophy or sulci — please refine manually with Erase / Wand or supply FLAIR/T2w.'
+                                      : 'Heuristic T1-only asymmetry pre-mask (no FLAIR/T2w provided). Normal cortical/ventricular asymmetry may be highlighted — verify and edit manually before running Step 2 or 4.',
+                                  style: const TextStyle(
+                                    fontSize: 12,
+                                    color: Color(0xFFFEF3C7),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
                       const SizedBox(height: 12),
                       Text(
                         'Asymmetry Z-Threshold: ${_zThreshold.toStringAsFixed(1)}',

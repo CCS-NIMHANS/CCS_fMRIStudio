@@ -1,4 +1,4 @@
-"""ANTsPy-based single-subject fMRI preprocessing CLI for CCS_fMRIStudio (v0.5.3).
+"""ANTsPy-based single-subject fMRI preprocessing CLI for CCS_fMRIStudio (v0.5.4).
 
 Pipeline (each step validated; the run aborts with a clear error instead of writing bad outputs):
  1. T1w N4 bias-field correction.
@@ -46,7 +46,7 @@ from ccs_fmri_sidecar.qc_report import write_qc_report
 from ccs_fmri_sidecar.templates import resolve_template
 from ccs_fmri_sidecar.tf_templates import DEFAULT_SPACE, standard_space_files
 
-PIPELINE_VERSION = "0.5.3"
+PIPELINE_VERSION = "0.5.4"
 
 
 class PreprocessingError(RuntimeError):
@@ -294,24 +294,28 @@ def _n_workers() -> int:
     return max(1, min(8, (os.cpu_count() or 2) // 2))
 
 
-def _run_parallel(fn, jobs: list, seed: int) -> list:
-    """Run chunk jobs in *fresh* spawned worker processes (one chunk per process).
+def _run_parallel(fn, jobs: list, seed: int, max_tasks_per_child: int | None = 4) -> list:
+    """Run chunk jobs in spawned worker processes with bounded worker reuse.
 
-    Precaution: registrations were seen to fail with "No valid points were found during metric
-    evaluation" during development. The cause was not established (zero-filled inputs explain the
-    diagnosed cases), so workers are recycled after each chunk of <= 24 volumes.
+    Reusing workers across chunks cuts Python/ANTsPy/DLL cold-start overhead on Windows
+    while capping lifetime for motion estimation (`max_tasks_per_child=4`).
     """
     import multiprocessing as mp
     from concurrent.futures import ProcessPoolExecutor
     nw = _n_workers()
     threads = max(1, (os.cpu_count() or 2) // nw)
-    with ProcessPoolExecutor(max_workers=nw, mp_context=mp.get_context("spawn"), initializer=_worker_init,
-                             initargs=(seed, threads), max_tasks_per_child=1) as ex:
+    with ProcessPoolExecutor(
+        max_workers=nw,
+        mp_context=mp.get_context("spawn"),
+        initializer=_worker_init,
+        initargs=(seed, threads),
+        max_tasks_per_child=max_tasks_per_child,
+    ) as ex:
         return [r for res in ex.map(fn, jobs) for r in res]
 
 
-def _chunks(n: int, nw: int, max_size: int = 24) -> list[list[int]]:
-    size = max(1, min(max_size, int(np.ceil(n / (nw * 3)))))
+def _chunks(n: int, nw: int, max_size: int = 32) -> list[list[int]]:
+    size = max(1, min(max_size, int(np.ceil(n / max(1, nw * 2)))))
     return [list(range(i, min(n, i + size))) for i in range(0, n, size)]
 
 
@@ -341,14 +345,14 @@ def _estimate_motion(bold: ants.ANTsImage, ref: ants.ANTsImage, work: Path, seed
     g3 = _geom(ants.slice_image(bold, axis=3, idx=0))
     ref_arr = np.array(ref.numpy(), dtype=np.float32, copy=True)
     jobs = [(ks, [arr4[..., k] for k in ks], ref_arr, g3, str(work)) for ks in _chunks(n, _n_workers())]
-    res = {r[0]: r for r in _run_parallel(_moco_chunk, jobs, seed)}
+    res = {r[0]: r for r in _run_parallel(_moco_chunk, jobs, seed, max_tasks_per_child=4)}
     for _ in range(2):  # re-run any failed volumes in fresh processes
         bad = [k for k, r in res.items() if r[2] < 0]
         if not bad:
             break
         jobs = [(ks, [arr4[..., k] for k in ks], ref_arr, g3, str(work)) for ks in
                 [bad[i:i + 8] for i in range(0, len(bad), 8)]]
-        for r in _run_parallel(_moco_chunk, jobs, seed):
+        for r in _run_parallel(_moco_chunk, jobs, seed, max_tasks_per_child=1):
             if r[2] >= 0:
                 res[r[0]] = (r[0], r[1], r[2], res[r[0]][3] + r[3])
     res = [res[k] for k in sorted(res)]
@@ -430,6 +434,62 @@ def _erode_to_min(mask: np.ndarray, iterations: int, min_voxels: int) -> np.ndar
     return mask
 
 
+def _compute_revpe_half_warp(
+    bold_ref: ants.ANTsImage,
+    rev_pe_path: Path,
+    work: Path,
+) -> tuple[str | None, dict]:
+    """Symmetric blip-up/blip-down SyN midpoint unwarping (fieldmap fallback when topup is unavailable)."""
+    rev_img = ants.image_read(str(rev_pe_path), pixeltype="float")
+    if rev_img.dimension == 4:
+        rev_arr = rev_img.numpy().mean(axis=-1).astype(np.float32)
+        rev_ref = _from_np(rev_arr, _geom(ants.slice_image(rev_img, axis=3, idx=0)))
+    elif rev_img.dimension == 3:
+        rev_ref = rev_img
+    else:
+        return None, {"applied": False, "reason": f"Expected 3D/4D reverse-PE scan, got {rev_img.dimension}D"}
+
+    epi_mask = ants.get_mask(bold_ref)
+    rig = ants.registration(fixed=bold_ref, moving=rev_ref, type_of_transform="Rigid", mask=epi_mask)
+    rev_aligned = rig["warpedmovout"]
+    syn = ants.registration(
+        fixed=bold_ref,
+        moving=rev_aligned,
+        type_of_transform="SyNOnly",
+        mask=epi_mask,
+        syn_metric="CC",
+        reg_iterations=(30, 15, 0),
+        flow_sigma=3.0,
+    )
+    inv_warps = [p for p in syn.get("invtransforms", []) if p.endswith(".nii.gz") or p.endswith(".nii")]
+    if not inv_warps:
+        return None, {"applied": False, "reason": "SyNOnly did not produce an inverse displacement field"}
+
+    warp_src = nib.load(inv_warps[0])
+    warp_data = np.asarray(warp_src.get_fdata(), dtype=np.float32) * 0.5
+    half_warp_path = work / "sdc_half_warp.nii.gz"
+    half_img = nib.Nifti1Image(warp_data, warp_src.affine, warp_src.header.copy())
+    half_img.set_data_dtype(np.float32)
+    nib.save(half_img, str(half_warp_path))
+
+    # Mean displacement magnitude inside the EPI mask (first 3 vector components).
+    m = epi_mask.numpy() > 0.5
+    if warp_data.ndim >= 5 and warp_data.shape[-1] >= 3 and m.shape == warp_data.shape[:3]:
+        disp_mag = np.linalg.norm(warp_data[..., 0, :3], axis=-1)
+        mean_disp = float(np.mean(disp_mag[m])) if np.any(m) else 0.0
+    elif warp_data.ndim == 4 and warp_data.shape[-1] >= 3 and m.shape == warp_data.shape[:3]:
+        disp_mag = np.linalg.norm(warp_data[..., :3], axis=-1)
+        mean_disp = float(np.mean(disp_mag[m])) if np.any(m) else 0.0
+    else:
+        mean_disp = 0.0
+    return str(half_warp_path), {
+        "applied": True,
+        "method": "symmetric_syn_midpoint",
+        "rev_pe_input": str(rev_pe_path),
+        "mean_disp_mm": round(mean_disp, 3),
+    }
+
+
 def run_preprocessing(
     t1_path: Path,
     bold_path: Path,
@@ -444,6 +504,9 @@ def run_preprocessing(
     deterministic: bool = False,
     slice_timing: bool = True,
     write_gz: bool = False,
+    rev_pe_path: Path | None = None,
+    flair_path: Path | None = None,
+    t2w_path: Path | None = None,
 ) -> dict:
     t_start = time.perf_counter()
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -483,10 +546,10 @@ def run_preprocessing(
             lesion_mode = "cfm"
     log_stage("load_inputs", t0)
 
-    # ---- 2. N4 + brain extraction ----------------------------------------------------------
+    # ---- 2. N4 + brain extraction (2 mm template for ~2-3x faster extraction) --------------
     t0 = time.perf_counter()
     t1_n4 = ants.n4_bias_field_correction(t1)
-    brain_mask = _brain_extract(t1_n4, tpl_head1, tpl_mask1)
+    brain_mask = _brain_extract(t1_n4, tpl_head2, tpl_mask2)
     t1_n4 = ants.n4_bias_field_correction(t1, mask=brain_mask)
     t1_brain = t1_n4 * brain_mask
     ants.image_write(t1_n4, str(out_dir / "t1w_n4.nii.gz"))
@@ -561,6 +624,25 @@ def run_preprocessing(
     ants.image_write(t1_mni, str(out_dir / "t1w_mni.nii.gz"))
     log_stage(f"t1_to_mni_{transform}_{lesion_mode}", t0)
 
+    # ---- 4b. Optional companion structural modalities (FLAIR / T2w -> T1w & MNI) -----------
+    companion_outputs: dict[str, str | None] = {}
+    for mod_name, mod_path in (("flair", flair_path), ("t2w", t2w_path)):
+        if mod_path is not None and Path(mod_path).is_file():
+            tc = time.perf_counter()
+            mod_img = ants.image_read(str(mod_path), pixeltype="float")
+            if mod_img.dimension != 3:
+                warnings.append(f"Skipping {mod_name.upper()} companion: expected 3D, got {mod_img.dimension}D")
+                continue
+            rig_mod = ants.registration(fixed=t1_n4, moving=mod_img, type_of_transform="Rigid")
+            mod_to_t1_path = out_dir / f"{mod_name}_to_t1.nii.gz"
+            mod_mni_path = out_dir / f"{mod_name}_mni.nii.gz"
+            ants.image_write(rig_mod["warpedmovout"], str(mod_to_t1_path))
+            mod_mni = _apply(out_grid, mod_img, list(t1_to_mni_fwd) + list(rig_mod["fwdtransforms"]), "linear")
+            ants.image_write(mod_mni, str(mod_mni_path))
+            companion_outputs[f"{mod_name}_to_t1"] = str(mod_to_t1_path)
+            companion_outputs[f"{mod_name}_mni"] = str(mod_mni_path)
+            log_stage(f"{mod_name}_coreg_to_t1_and_mni", tc)
+
     # ---- 5. Slice-timing correction ---------------------------------------------------------
     t0 = time.perf_counter()
     stc_info: dict = {"applied": False, "reason": "disabled"}
@@ -602,9 +684,24 @@ def run_preprocessing(
         confounds_df.to_csv(out_dir / "confounds.tsv", sep="\t", index=False)
         log_stage("bold_motion_estimation", t0)
 
+        # ---- 6b. Optional reverse-PE susceptibility distortion correction (SyN midpoint) ----
+        sdc_info: dict = {"applied": False, "reason": "no reverse-PE scan provided"}
+        sdc_half_warp: str | None = None
+        if rev_pe_path is not None and Path(rev_pe_path).is_file():
+            ts = time.perf_counter()
+            try:
+                sdc_half_warp, sdc_info = _compute_revpe_half_warp(bold_ref, Path(rev_pe_path), work)
+                if not sdc_info.get("applied"):
+                    warnings.append(f"Reverse-PE SDC skipped: {sdc_info.get('reason')}")
+            except Exception as exc:
+                sdc_half_warp = None
+                sdc_info = {"applied": False, "reason": str(exc)}
+                warnings.append(f"Reverse-PE SDC failed (continuing without SDC): {exc}")
+            log_stage("bold_sdc_unwarp", ts)
+
         # ---- 7. BOLD reference -> T1w brain (rigid) ----------------------------------------
         t0 = time.perf_counter()
-        moco_mean = bold_ref
+        moco_mean = _apply(bold_ref, bold_ref, [sdc_half_warp], "linear") if sdc_half_warp else bold_ref
         epi_mask = ants.get_mask(moco_mean)
         coreg = ants.registration(fixed=t1_brain, moving=moco_mean * epi_mask,
                                   type_of_transform="antsRegistrationSyNQuick[r]", mask=brain_mask)
@@ -613,19 +710,22 @@ def run_preprocessing(
 
         # ---- 8. Single-interpolation resampling --------------------------------------------
         t0 = time.perf_counter()
-        # Pre-compose coregistration + normalisation into one displacement field on the output
-        # grid, then add the per-volume rigid motion transform: one resampling per volume.
+        # Pre-compose coregistration + normalisation (+ optional SDC midpoint half-warp) into
+        # one displacement field on the output grid, then add per-volume rigid motion: 1 resample.
         vol0 = ants.slice_image(bold, axis=3, idx=0)
+        static_tx_list = list(t1_to_mni_fwd) + list(bold_to_t1)
+        if sdc_half_warp is not None:
+            static_tx_list.append(sdc_half_warp)
         composed = ants.apply_transforms(fixed=out_grid, moving=vol0,
-                                         transformlist=list(t1_to_mni_fwd) + list(bold_to_t1),
+                                         transformlist=static_tx_list,
                                          compose=str(work / "boldref2mni_"))
         static_tx = [composed] if isinstance(composed, str) and Path(composed).exists() \
-            else list(t1_to_mni_fwd) + list(bold_to_t1)
+            else static_tx_list
         arr4 = bold_np
         g3 = _geom(ants.slice_image(bold, axis=3, idx=0))
         jobs = [(ks, [arr4[..., k] for k in ks], g3, str(std["t1w_2mm"]), static_tx, [motion_tx[k] for k in ks])
                 for ks in _chunks(n_vols, _n_workers())]
-        res = sorted(_run_parallel(_resample_chunk, jobs, seed), key=lambda r: r[0])
+        res = sorted(_run_parallel(_resample_chunk, jobs, seed, max_tasks_per_child=None), key=lambda r: r[0])
         vols = [r[1] for r in res]
         del arr4, jobs
         bold_arr = np.stack(vols, axis=-1)
@@ -706,6 +806,7 @@ def run_preprocessing(
         "csf_mask_frac_in_subject_brain": float((csf_mni & brain_mni).sum() / max(csf_mni.sum(), 1)),
         "parcels_lt50pct_epi_coverage": int((cov < 0.5).sum()),
         "slice_timing": stc_info,
+        "sdc": sdc_info,
         "motion_estimation": moco_qc,
         "random_seed": seed,
         "deterministic_single_thread": deterministic,
@@ -743,6 +844,7 @@ def run_preprocessing(
             "schaefer400_mni": str(out_dir / "schaefer400_mni.nii.gz"),
             "schaefer400_labels": str(out_dir / "schaefer400_labels.json"),
             "parcel_coverage": str(out_dir / "parcel_coverage.csv"),
+            **companion_outputs,
         },
     }
     try:
@@ -776,6 +878,9 @@ def main() -> None:
                         help="Single-threaded ANTs for bit-identical re-runs (slower).")
     parser.add_argument("--no-slice-timing", action="store_true")
     parser.add_argument("--write-gz", action="store_true", help="Also write a gzipped copy of bold_mni (slow).")
+    parser.add_argument("--rev-pe", type=Path, default=None, help="Optional opposite phase-encoding EPI scan for SyN midpoint SDC.")
+    parser.add_argument("--flair", type=Path, default=None, help="Optional 3D FLAIR scan to coregister to T1w and MNI.")
+    parser.add_argument("--t2w", type=Path, default=None, help="Optional 3D T2w scan to coregister to T1w and MNI.")
     args = parser.parse_args()
     try:
         report = run_preprocessing(
@@ -783,6 +888,7 @@ def main() -> None:
             custom_template=args.custom_template, lesion_mask_path=args.lesion_mask,
             lesion_mode=args.lesion_mode, lesion_dilate=args.lesion_dilate, seed=args.seed,
             deterministic=args.deterministic, slice_timing=not args.no_slice_timing, write_gz=args.write_gz,
+            rev_pe_path=args.rev_pe, flair_path=args.flair, t2w_path=args.t2w,
         )
     except PreprocessingError as exc:
         print(f"[preproc][ERROR] {exc}", file=sys.stderr, flush=True)

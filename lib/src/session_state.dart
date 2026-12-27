@@ -21,7 +21,7 @@ class DicomSeriesInfo {
   final String path;
   final String name;
   final int fileCount;
-  final String guessedRole; // 'bold', 't1w', 'flair', 'other'
+  final String guessedRole; // 'bold', 't1w', 'flair', 't2w', 'fmap_revpe', 'other'
 
   String get displayLabel => '$name ($fileCount files)';
 }
@@ -35,6 +35,8 @@ class FolderScanResult {
     this.selectedT1DicomDir,
     this.selectedBoldDicomDir,
     this.selectedFlairDicomDir,
+    this.selectedT2wDicomDir,
+    this.selectedRevPeDicomDir,
     this.notice,
   });
 
@@ -45,6 +47,8 @@ class FolderScanResult {
   final String? selectedT1DicomDir;
   final String? selectedBoldDicomDir;
   final String? selectedFlairDicomDir;
+  final String? selectedT2wDicomDir;
+  final String? selectedRevPeDicomDir;
   final String? notice;
 
   FolderScanResult copyWith({String? notice}) => FolderScanResult(
@@ -55,12 +59,14 @@ class FolderScanResult {
         selectedT1DicomDir: selectedT1DicomDir,
         selectedBoldDicomDir: selectedBoldDicomDir,
         selectedFlairDicomDir: selectedFlairDicomDir,
+        selectedT2wDicomDir: selectedT2wDicomDir,
+        selectedRevPeDicomDir: selectedRevPeDicomDir,
         notice: notice ?? this.notice,
       );
 }
 
 class FmriSessionState extends ChangeNotifier {
-  static const String bundleVersion = '0.5.3';
+  static const String bundleVersion = '0.5.4';
 
   static const List<String> _bundledAssets = [
     'assets/templates/registry.json',
@@ -83,11 +89,16 @@ class FmriSessionState extends ChangeNotifier {
 
   String t1DicomDir = '';
   String boldDicomDir = '';
+  String flairDicomDir = '';
+  String t2wDicomDir = '';
+  String revPeDicomDir = '';
   String dicomOutDir = '';
 
   String rawT1Path = '';
   String rawBoldPath = '';
   String flairPath = '';
+  String t2wPath = '';
+  String revPeBoldPath = '';
   String preprocOutDir = '';
 
   String t1MniPath = '';
@@ -114,10 +125,15 @@ class FmriSessionState extends ChangeNotifier {
   void reset() {
     t1DicomDir = '';
     boldDicomDir = '';
+    flairDicomDir = '';
+    t2wDicomDir = '';
+    revPeDicomDir = '';
     dicomOutDir = '';
     rawT1Path = '';
     rawBoldPath = '';
     flairPath = '';
+    t2wPath = '';
+    revPeBoldPath = '';
     preprocOutDir = '';
     t1MniPath = '';
     boldMniPath = '';
@@ -150,13 +166,24 @@ class FmriSessionState extends ChangeNotifier {
     return idx >= 0 ? trimmed.substring(idx + 1) : trimmed;
   }
 
-  static String guessDicomRole(String folderName) {
+  static String guessDicomRole(String folderName, {int fileCount = 0}) {
     final lower = folderName.toLowerCase();
+    final isShortRevPe = RegExp(
+      r'(pepolar|rev_?pe|blip|fmap|fieldmap|se_?epi|spin_?echo|distmap)',
+    ).hasMatch(lower) ||
+        (RegExp(r'(_pa|_ap|dir[-_]?pa|dir[-_]?ap)(?:_\d+)?$').hasMatch(lower) &&
+            (fileCount == 0 || fileCount <= 30));
+    if (isShortRevPe) {
+      return 'fmap_revpe';
+    }
     if (RegExp(r'(fmri|bold|ep2d|rs_?fmri|rest|func|epi)').hasMatch(lower)) {
       return 'bold';
     }
-    if (RegExp(r'(flair|t2w|t2_)').hasMatch(lower)) {
+    if (RegExp(r'flair').hasMatch(lower)) {
       return 'flair';
+    }
+    if (RegExp(r'(t2w|t2_|space_?t2|cube_?t2|_t2\b)').hasMatch(lower)) {
+      return 't2w';
     }
     if (RegExp(r'(mprage|t1w|t1_|_t1|bravo|spgr|anat)').hasMatch(lower)) {
       return 't1w';
@@ -307,6 +334,18 @@ class FmriSessionState extends ChangeNotifier {
       flairPath = flair;
       foundLabels.add('flair');
     }
+    final t2w = pickExact(['t2w.nii.gz', 't2w.nii']) ??
+        pickByPattern(RegExp(r'(t2w|_t2\b)'), excludeMni: true, excludeDerived: true);
+    if (t2w != null) {
+      t2wPath = t2w;
+      foundLabels.add('t2w');
+    }
+    final revPe = pickExact(['bold_revpe.nii.gz', 'bold_revpe.nii']) ??
+        pickByPattern(RegExp(r'(rev_?pe|pepolar|blip|dir[-_]?(ap|pa)|epi_?pa|epi_?ap)'), excludeMni: true);
+    if (revPe != null && revPe != rawBold) {
+      revPeBoldPath = revPe;
+      foundLabels.add('revpe');
+    }
 
     // 3. Raw scanner DICOM series (.IMA / .dcm / .dicom)
     final dicomSeries = <DicomSeriesInfo>[];
@@ -319,15 +358,15 @@ class FmriSessionState extends ChangeNotifier {
             path: d.path,
             name: name,
             fileCount: count,
-            guessedRole: guessDicomRole(name),
+            guessedRole: guessDicomRole(name, fileCount: count),
           ),
         );
       }
     }
     dicomSeries.sort((a, b) {
-      const order = {'bold': 0, 't1w': 1, 'flair': 2, 'other': 3};
-      final ra = order[a.guessedRole] ?? 3;
-      final rb = order[b.guessedRole] ?? 3;
+      const order = {'bold': 0, 't1w': 1, 'fmap_revpe': 2, 'flair': 3, 't2w': 4, 'other': 5};
+      final ra = order[a.guessedRole] ?? 5;
+      final rb = order[b.guessedRole] ?? 5;
       if (ra != rb) return ra.compareTo(rb);
       return b.fileCount.compareTo(a.fileCount);
     });
@@ -336,6 +375,10 @@ class FmriSessionState extends ChangeNotifier {
     final selectedT1 = _pickBestT1Series(dicomSeries);
     final selectedFlair =
         dicomSeries.where((s) => s.guessedRole == 'flair').firstOrNull?.path;
+    final selectedT2w =
+        dicomSeries.where((s) => s.guessedRole == 't2w').firstOrNull?.path;
+    final selectedRevPe =
+        dicomSeries.where((s) => s.guessedRole == 'fmap_revpe').firstOrNull?.path;
 
     if (selectedT1 != null) {
       t1DicomDir = selectedT1;
@@ -344,6 +387,18 @@ class FmriSessionState extends ChangeNotifier {
     if (selectedBold != null) {
       boldDicomDir = selectedBold;
       foundLabels.add('BOLD DICOM');
+    }
+    if (selectedFlair != null) {
+      flairDicomDir = selectedFlair;
+      foundLabels.add('FLAIR DICOM');
+    }
+    if (selectedT2w != null) {
+      t2wDicomDir = selectedT2w;
+      foundLabels.add('T2w DICOM');
+    }
+    if (selectedRevPe != null) {
+      revPeDicomDir = selectedRevPe;
+      foundLabels.add('Rev-PE DICOM');
     }
 
     final DetectedDatasetKind kind;
@@ -378,6 +433,8 @@ class FmriSessionState extends ChangeNotifier {
       selectedT1DicomDir: selectedT1,
       selectedBoldDicomDir: selectedBold,
       selectedFlairDicomDir: selectedFlair,
+      selectedT2wDicomDir: selectedT2w,
+      selectedRevPeDicomDir: selectedRevPe,
       notice: notice,
     );
     lastScan = result;

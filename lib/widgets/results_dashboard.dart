@@ -79,6 +79,7 @@ class _ResultsDashboardState extends State<ResultsDashboard>
   bool _loadingRois = false;
   bool _showRawTrace = true;
   bool _showCleanTrace = true;
+  bool _showCleanHpTrace = false;
   bool _showScrubMarkers = true;
 
   // Tab 3: Connectivity & Connectome
@@ -94,6 +95,8 @@ class _ResultsDashboardState extends State<ResultsDashboard>
   String _dynBandKey = 'full';
   late int _dynWindowLen;
   int _dynStep = 5;
+  bool _useLongestCleanSegment = false;
+  bool _autoSelectedCleanSeg = false;
   String _dynChartMetric = 'acw0';
   rust_api.DynamicsSummaryDto? _dynamics;
   bool _loadingDynamics = false;
@@ -175,6 +178,8 @@ class _ResultsDashboardState extends State<ResultsDashboard>
   void _initDefaults() {
     _dynWindowLen = math.min(130, math.max(24, widget.summary.nTimepoints ~/ 2));
     _glmRoiIndex = 0;
+    _useLongestCleanSegment = false;
+    _autoSelectedCleanSeg = false;
     _selectedRois.clear();
     if (widget.summary.nRois >= 2) {
       _selectedRois.addAll([0, 1]);
@@ -203,7 +208,15 @@ class _ResultsDashboardState extends State<ResultsDashboard>
     try {
       final d = await rust_api.getRoiTimeseriesDetail(roiIndices: _selectedRois);
       if (!mounted) return;
-      setState(() => _roiDetail = d);
+      setState(() {
+        _roiDetail = d;
+        if (!_autoSelectedCleanSeg &&
+            d.maxContiguousScrubbed >= 15 &&
+            d.longestCleanLen >= 60) {
+          _useLongestCleanSegment = true;
+          _autoSelectedCleanSeg = true;
+        }
+      });
     } catch (_) {
       if (mounted) setState(() => _roiDetail = null);
     } finally {
@@ -239,6 +252,7 @@ class _ResultsDashboardState extends State<ResultsDashboard>
         lowHz: low,
         highHz: high,
         outDir: widget.summary.exportedDir,
+        useLongestCleanSegment: _useLongestCleanSegment,
       );
       if (!mounted) return;
       setState(() => _dynamics = res);
@@ -902,6 +916,11 @@ class _ResultsDashboardState extends State<ResultsDashboard>
                               onSelected: (v) => setState(() => _showCleanTrace = v),
                             ),
                             FilterChip(
+                              label: const Text('Dynamics (Interpolated)'),
+                              selected: _showCleanHpTrace,
+                              onSelected: (v) => setState(() => _showCleanHpTrace = v),
+                            ),
+                            FilterChip(
                               label: const Text('Scrubbed Spikes'),
                               selected: _showScrubMarkers,
                               onSelected: (v) => setState(() => _showScrubMarkers = v),
@@ -914,6 +933,29 @@ class _ResultsDashboardState extends State<ResultsDashboard>
                               ),
                           ],
                         ),
+                        if (_roiDetail != null &&
+                            _roiDetail!.maxContiguousScrubbed >= 10) ...[
+                          const SizedBox(height: 8),
+                          Container(
+                            padding: const EdgeInsets.all(10),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFF451A03),
+                              borderRadius: BorderRadius.circular(8),
+                              border: Border.all(color: const Color(0xFFF59E0B)),
+                            ),
+                            child: Text(
+                              'Note: This scan has a contiguous ${_roiDetail!.maxContiguousScrubbed}-frame censored block '
+                              '(${(_roiDetail!.maxContiguousScrubbed * _roiDetail!.trSec).toStringAsFixed(0)}s). '
+                              'Static FC skips those frames, while interpolated dynamics bridge across them. '
+                              'Longest clean uninterrupted segment: ${_roiDetail!.longestCleanLen} frames '
+                              '(${_roiDetail!.longestCleanStart}–${_roiDetail!.longestCleanStart + math.max(0, _roiDetail!.longestCleanLen - 1)}).',
+                              style: const TextStyle(
+                                fontSize: 12,
+                                color: Color(0xFFFEF3C7),
+                              ),
+                            ),
+                          ),
+                        ],
                         if (_roiDetail != null) ...[
                           const SizedBox(height: 8),
                           Wrap(
@@ -939,6 +981,7 @@ class _ResultsDashboardState extends State<ResultsDashboard>
                                 detail: _roiDetail!,
                                 showRaw: _showRawTrace,
                                 showClean: _showCleanTrace,
+                                showCleanHp: _showCleanHpTrace,
                                 showScrub: _showScrubMarkers,
                               ),
                             ),
@@ -1436,6 +1479,22 @@ class _ResultsDashboardState extends State<ResultsDashboard>
                         ],
                       ),
                     ),
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Switch(
+                          value: _useLongestCleanSegment,
+                          onChanged: (v) => setState(() {
+                            _useLongestCleanSegment = v;
+                            _autoSelectedCleanSeg = true;
+                          }),
+                        ),
+                        const Text(
+                          'Longest clean segment only',
+                          style: TextStyle(fontSize: 12.5),
+                        ),
+                      ],
+                    ),
                     FilledButton.icon(
                       onPressed: _loadingDynamics ? null : _loadDynamics,
                       icon: _loadingDynamics
@@ -1449,6 +1508,18 @@ class _ResultsDashboardState extends State<ResultsDashboard>
                     ),
                   ],
                 ),
+                if (d != null && d.segmentNote.isNotEmpty) ...[
+                  const SizedBox(height: 8),
+                  Text(
+                    d.segmentNote,
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: d.maxContiguousScrubbed >= 10
+                          ? const Color(0xFFFCD34D)
+                          : const Color(0xFF94A3B8),
+                    ),
+                  ),
+                ],
                 if (_dynError != null) ...[
                   const SizedBox(height: 8),
                   Text('Error: $_dynError', style: const TextStyle(color: Color(0xFFFCA5A5))),
@@ -2510,12 +2581,14 @@ class _TimeseriesOverlayPainter extends CustomPainter {
     required this.detail,
     required this.showRaw,
     required this.showClean,
+    required this.showCleanHp,
     required this.showScrub,
   });
 
   final rust_api.RoiTimeseriesDetailDto detail;
   final bool showRaw;
   final bool showClean;
+  final bool showCleanHp;
   final bool showScrub;
 
   static const _palette = [
@@ -2592,6 +2665,13 @@ class _TimeseriesOverlayPainter extends CustomPainter {
       if (showRaw) {
         plotSeries(tr.rawZ, const Color(0xFFF59E0B).withValues(alpha: 0.65), 1.1);
       }
+      if (showCleanHp && tr.cleanHpZ.isNotEmpty) {
+        plotSeries(
+          tr.cleanHpZ,
+          const Color(0xFF38BDF8).withValues(alpha: 0.8),
+          1.25,
+        );
+      }
       if (showClean) {
         plotSeries(tr.cleanZ, _palette[li % _palette.length], 1.7);
       }
@@ -2607,6 +2687,7 @@ class _TimeseriesOverlayPainter extends CustomPainter {
       old.detail != detail ||
       old.showRaw != showRaw ||
       old.showClean != showClean ||
+      old.showCleanHp != showCleanHp ||
       old.showScrub != showScrub;
 }
 

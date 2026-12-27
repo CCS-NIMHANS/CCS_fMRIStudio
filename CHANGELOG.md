@@ -4,6 +4,23 @@ All notable changes to **CCS_fMRIStudio** are documented in this file.
 
 ## [Unreleased]
 
+## [0.5.4] - 2026-12-27
+
+UX streamline, preprocessing speedup, lesion safety, dynamics transparency, and companion modality support.
+
+### Added
+- **Auto-prompted first-time Python setup & live feedback**: `SidecarSetupDialog` now opens once automatically when setup is required, transitions immediately into the spinning progress state before probing, and increases the cold-probe timeout to `120 s`.
+- **Live ETA & cited preprocessing tooltips**: added weighted self-calibrating `Elapsed / Est. left` countdowns to both DICOM conversion (with `[dicom] stage=...` markers) and ANTsPy preprocessing, plus hover tooltips with peer-reviewed citations on all 10 stage cards (Tustison 2010, Avants 2008/2011, Brett 2001, Sladky 2011, Andersson 2003, Power 2012/2014, Behzadi 2007, Schaefer 2018).
+- **Dynamics & scrubbing transparency (Step 5)**: exposed the continuous interpolated `clean_hp_z` trace on the ROI Timeseries plot (`Dynamics (Interpolated)` toggle), warned on contiguous censored blocks (`>= 10` frames), and added a `Longest clean segment only` mode in the Dynamics tab (auto-selected when a `>= 15`-frame block is censored and `>= 60` clean frames remain).
+- **Companion modalities (FLAIR, T2w, Reverse-PE SDC)**: Step 1 auto-detects and converts `FLAIR`, `T2w`, and short opposite-PE (`AP`/`PA`) series; Step 2 adds a collapsible **Optional Companion Modalities** section running rigid `FLAIR`/`T2w` coregistration (`{mod}_to_t1.nii.gz`, `{mod}_mni.nii.gz`) and symmetric blip-up/blip-down SyN midpoint SDC unwarping composed into the single-interpolation resampling transform.
+
+### Changed
+- **Cleaner single-bar navigation**: removed the redundant yellow setup banner and left `NavigationRail`, moving `6. Batch` into the top pipeline bar; fixed the stale `MNI152NLin2009cAsym` label to `MNI152NLin6Asym (2mm, Schaefer-native)`.
+- **Faster preprocessing (`2.42×` faster brain extraction on macOS)**: switched `_brain_extract` to register against the 2 mm MNI template (`t1_n4_and_brain_extraction: 18.63s -> 7.70s` on macOS, `t1w_brain_mask` Dice `0.975`, `brain_mask_mni` Dice `0.988`) and enabled bounded worker reuse in `_run_parallel` (`max_tasks_per_child=4` for motion estimation, `None` for resampling).
+
+### Fixed
+- **Brain-masked lesion asymmetry pre-masking (Step 3)**: both Rust (`auto_segment_lesion_asymmetry`) and Python (`lesion_segment.py`) now strictly mask and erode inside the brain mask before scoring left–right intensity asymmetry (eliminating the whole-head scalp/dura false positive previously seen at `863 mL` on `Patient_01/pre`; brain-masked `lesion_segment.py` yields `34.51 mL`), renamed `Auto-Segment` to `Asymmetry Pre-Mask`, and added explicit warnings for implausible volumes (`> 250 mL`) and T1-only runs.
+
 ## [0.5.3] - 2026-12-25
 
 Clinical motion-outlier resilience release.

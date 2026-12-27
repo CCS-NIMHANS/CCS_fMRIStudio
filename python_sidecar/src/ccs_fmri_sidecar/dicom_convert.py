@@ -47,13 +47,20 @@ def _run_dcm2niix(dicom_dir: Path, out_dir: Path, prefix: str) -> list[Path]:
     return niftis
 
 
-def _pick_best_nifti(candidates: list[Path], expected_ndim: int) -> Path:
+def _pick_best_nifti(candidates: list[Path], expected_ndim: int | None) -> Path:
     best_path = None
     best_score = -1
     for path in candidates:
         img = nib.load(str(path))
         ndim = len(img.shape)
-        if expected_ndim == 4 and ndim == 4:
+        if expected_ndim is None:
+            if ndim == 4:
+                score = int(img.shape[3]) * 100000 + int(img.shape[0] * img.shape[1] * img.shape[2])
+            elif ndim == 3:
+                score = int(img.shape[0] * img.shape[1] * img.shape[2])
+            else:
+                score = 0
+        elif expected_ndim == 4 and ndim == 4:
             score = int(img.shape[3]) * 100000 + int(img.shape[0] * img.shape[1] * img.shape[2])
         elif expected_ndim == 3 and ndim == 3:
             score = int(img.shape[0] * img.shape[1] * img.shape[2])
@@ -64,8 +71,9 @@ def _pick_best_nifti(candidates: list[Path], expected_ndim: int) -> Path:
             best_path = path
     if best_path is None or best_score <= 0:
         shapes = [(p.name, nib.load(str(p)).shape) for p in candidates]
+        label = f"{expected_ndim}D" if expected_ndim is not None else "3D/4D"
         raise RuntimeError(
-            f"No {expected_ndim}D NIfTI found among candidates: {shapes}"
+            f"No {label} NIfTI found among candidates: {shapes}"
         )
     return best_path
 
@@ -96,8 +104,16 @@ def _move_with_sidecar(src_nii: Path, dst_nii: Path) -> dict:
     }
 
 
-def convert_subject_dicoms(t1_dir: Path, bold_dir: Path, out_dir: Path) -> dict:
+def convert_subject_dicoms(
+    t1_dir: Path,
+    bold_dir: Path,
+    out_dir: Path,
+    flair_dir: Path | None = None,
+    t2w_dir: Path | None = None,
+    revpe_dir: Path | None = None,
+) -> dict:
     out_dir.mkdir(parents=True, exist_ok=True)
+    summary: dict[str, dict] = {}
     with tempfile.TemporaryDirectory(prefix="ccs_dcm2niix_") as tmp:
         tmp_path = Path(tmp)
         t1_tmp = tmp_path / "t1"
@@ -105,15 +121,34 @@ def convert_subject_dicoms(t1_dir: Path, bold_dir: Path, out_dir: Path) -> dict:
         t1_tmp.mkdir()
         bold_tmp.mkdir()
 
+        print("[dicom] stage=t1w_start", flush=True)
         t1_cands = _run_dcm2niix(t1_dir, t1_tmp, "t1w")
         t1_best = _pick_best_nifti(t1_cands, expected_ndim=3)
-        t1_info = _move_with_sidecar(t1_best, out_dir / "t1w.nii.gz")
+        summary["t1w"] = _move_with_sidecar(t1_best, out_dir / "t1w.nii.gz")
+        print("[dicom] stage=t1w_done", flush=True)
 
+        print("[dicom] stage=bold_start", flush=True)
         bold_cands = _run_dcm2niix(bold_dir, bold_tmp, "bold")
         bold_best = _pick_best_nifti(bold_cands, expected_ndim=4)
-        bold_info = _move_with_sidecar(bold_best, out_dir / "bold.nii.gz")
+        summary["bold"] = _move_with_sidecar(bold_best, out_dir / "bold.nii.gz")
+        print("[dicom] stage=bold_done", flush=True)
 
-    summary = {"t1w": t1_info, "bold": bold_info}
+        companions = [
+            ("flair", flair_dir, 3, "flair.nii.gz"),
+            ("t2w", t2w_dir, 3, "t2w.nii.gz"),
+            ("bold_revpe", revpe_dir, None, "bold_revpe.nii.gz"),
+        ]
+        active_companions = [(k, d, nd, fn) for (k, d, nd, fn) in companions if d is not None]
+        if active_companions:
+            print("[dicom] stage=companions_start", flush=True)
+            for key, comp_dir, expected_ndim, out_name in active_companions:
+                comp_tmp = tmp_path / key
+                comp_tmp.mkdir()
+                cands = _run_dcm2niix(comp_dir, comp_tmp, key)
+                best = _pick_best_nifti(cands, expected_ndim=expected_ndim)
+                summary[key] = _move_with_sidecar(best, out_dir / out_name)
+            print("[dicom] stage=companions_done", flush=True)
+
     (out_dir / "conversion_summary.json").write_text(
         json.dumps(summary, indent=2), encoding="utf-8"
     )
@@ -121,13 +156,23 @@ def convert_subject_dicoms(t1_dir: Path, bold_dir: Path, out_dir: Path) -> dict:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Convert T1w & BOLD DICOM folders to NIfTI.")
+    parser = argparse.ArgumentParser(description="Convert T1w, BOLD, and companion DICOM folders to NIfTI.")
     parser.add_argument("--t1-dicom", required=True, type=Path)
     parser.add_argument("--bold-dicom", required=True, type=Path)
+    parser.add_argument("--flair-dicom", type=Path, default=None)
+    parser.add_argument("--t2w-dicom", type=Path, default=None)
+    parser.add_argument("--revpe-dicom", type=Path, default=None)
     parser.add_argument("--out", required=True, type=Path)
     args = parser.parse_args()
 
-    summary = convert_subject_dicoms(args.t1_dicom, args.bold_dicom, args.out)
+    summary = convert_subject_dicoms(
+        args.t1_dicom,
+        args.bold_dicom,
+        args.out,
+        flair_dir=args.flair_dicom,
+        t2w_dir=args.t2w_dicom,
+        revpe_dir=args.revpe_dicom,
+    )
     print(json.dumps(summary, indent=2))
 
 

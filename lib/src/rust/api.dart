@@ -6,7 +6,7 @@
 import 'frb_generated.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `aggregate_network_matrix`, `build_roi_and_network_metadata`, `compute_net_te_out_minus_in`, `compute_te_net_asymmetry_matrix`, `export_lesion_pipeline_outputs`, `extract_network_name`, `lerp_u8`, `load_or_init_mask`, `mean_off_diag`, `render_carpet_rgba`, `render_diverging_matrix_rgba`, `render_fc_matrix_rgba`, `render_nonneg_matrix_rgba`, `robust_zscore_f32`, `session_lock`, `to_lesion_dto`, `write_matrix_csv`, `zscore_f32`
+// These functions are ignored because they are not marked as `pub`: `aggregate_network_matrix`, `build_roi_and_network_metadata`, `compute_net_te_out_minus_in`, `compute_te_net_asymmetry_matrix`, `export_lesion_pipeline_outputs`, `extract_network_name`, `lerp_u8`, `load_or_init_mask`, `longest_clean_segment`, `max_contiguous_scrubbed`, `mean_off_diag`, `render_carpet_rgba`, `render_diverging_matrix_rgba`, `render_fc_matrix_rgba`, `render_nonneg_matrix_rgba`, `robust_zscore_f32`, `session_lock`, `to_lesion_dto`, `write_matrix_csv`, `zscore_f32`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `CachedSession`
 
 Future<EngineInfo> engineInfo() => RustLib.instance.api.crateApiEngineInfo();
@@ -176,12 +176,14 @@ Future<DynamicsSummaryDto> computeCachedDynamics({
   required double lowHz,
   required double highHz,
   String? outDir,
+  required bool useLongestCleanSegment,
 }) => RustLib.instance.api.crateApiComputeCachedDynamics(
   windowLen: windowLen,
   step: step,
   lowHz: lowHz,
   highHz: highHz,
   outDir: outDir,
+  useLongestCleanSegment: useLongestCleanSegment,
 );
 
 Future<GraphTheorySummaryDto> computeGraphTheory({
@@ -296,6 +298,10 @@ class DynamicsSummaryDto {
   final double highHz;
   final int windowLen;
   final int step;
+  final int segmentStart;
+  final int segmentLen;
+  final int maxContiguousScrubbed;
+  final String segmentNote;
   final double acw0Mean;
   final double acw50Mean;
   final double aucRectMean;
@@ -322,6 +328,10 @@ class DynamicsSummaryDto {
     required this.highHz,
     required this.windowLen,
     required this.step,
+    required this.segmentStart,
+    required this.segmentLen,
+    required this.maxContiguousScrubbed,
+    required this.segmentNote,
     required this.acw0Mean,
     required this.acw50Mean,
     required this.aucRectMean,
@@ -350,6 +360,10 @@ class DynamicsSummaryDto {
       highHz.hashCode ^
       windowLen.hashCode ^
       step.hashCode ^
+      segmentStart.hashCode ^
+      segmentLen.hashCode ^
+      maxContiguousScrubbed.hashCode ^
+      segmentNote.hashCode ^
       acw0Mean.hashCode ^
       acw50Mean.hashCode ^
       aucRectMean.hashCode ^
@@ -380,6 +394,10 @@ class DynamicsSummaryDto {
           highHz == other.highHz &&
           windowLen == other.windowLen &&
           step == other.step &&
+          segmentStart == other.segmentStart &&
+          segmentLen == other.segmentLen &&
+          maxContiguousScrubbed == other.maxContiguousScrubbed &&
+          segmentNote == other.segmentNote &&
           acw0Mean == other.acw0Mean &&
           acw50Mean == other.acw50Mean &&
           aucRectMean == other.aucRectMean &&
@@ -1014,6 +1032,9 @@ class RoiTimeseriesDetailDto {
   final double trSec;
   final Float32List fdTrace;
   final Uint32List scrubbedIndices;
+  final int maxContiguousScrubbed;
+  final int longestCleanStart;
+  final int longestCleanLen;
   final List<RoiTraceDto> traces;
   final PairwiseCouplingDto? pairwise;
 
@@ -1021,6 +1042,9 @@ class RoiTimeseriesDetailDto {
     required this.trSec,
     required this.fdTrace,
     required this.scrubbedIndices,
+    required this.maxContiguousScrubbed,
+    required this.longestCleanStart,
+    required this.longestCleanLen,
     required this.traces,
     this.pairwise,
   });
@@ -1030,6 +1054,9 @@ class RoiTimeseriesDetailDto {
       trSec.hashCode ^
       fdTrace.hashCode ^
       scrubbedIndices.hashCode ^
+      maxContiguousScrubbed.hashCode ^
+      longestCleanStart.hashCode ^
+      longestCleanLen.hashCode ^
       traces.hashCode ^
       pairwise.hashCode;
 
@@ -1041,6 +1068,9 @@ class RoiTimeseriesDetailDto {
           trSec == other.trSec &&
           fdTrace == other.fdTrace &&
           scrubbedIndices == other.scrubbedIndices &&
+          maxContiguousScrubbed == other.maxContiguousScrubbed &&
+          longestCleanStart == other.longestCleanStart &&
+          longestCleanLen == other.longestCleanLen &&
           traces == other.traces &&
           pairwise == other.pairwise;
 }
@@ -1053,6 +1083,7 @@ class RoiTraceDto {
   final double varianceRemovedPct;
   final Float32List rawZ;
   final Float32List cleanZ;
+  final Float32List cleanHpZ;
   final Float32List psdFreqs;
   final Float32List rawPsd;
   final Float32List cleanPsd;
@@ -1065,6 +1096,7 @@ class RoiTraceDto {
     required this.varianceRemovedPct,
     required this.rawZ,
     required this.cleanZ,
+    required this.cleanHpZ,
     required this.psdFreqs,
     required this.rawPsd,
     required this.cleanPsd,
@@ -1079,6 +1111,7 @@ class RoiTraceDto {
       varianceRemovedPct.hashCode ^
       rawZ.hashCode ^
       cleanZ.hashCode ^
+      cleanHpZ.hashCode ^
       psdFreqs.hashCode ^
       rawPsd.hashCode ^
       cleanPsd.hashCode;
@@ -1095,6 +1128,7 @@ class RoiTraceDto {
           varianceRemovedPct == other.varianceRemovedPct &&
           rawZ == other.rawZ &&
           cleanZ == other.cleanZ &&
+          cleanHpZ == other.cleanHpZ &&
           psdFreqs == other.psdFreqs &&
           rawPsd == other.rawPsd &&
           cleanPsd == other.cleanPsd;

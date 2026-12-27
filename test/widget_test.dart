@@ -47,13 +47,22 @@ void main() {
         find.text('Step 2: ANTsPy Spatial Normalization & Motion Correction'),
         findsOneWidget,
       );
+      expect(
+        find.text('Adult / MNI152NLin6Asym (2mm, Schaefer-native)'),
+        findsOneWidget,
+      );
+      expect(
+        find.text('Optional Companion Modalities (Reverse-PE SDC, FLAIR, T2w)'),
+        findsOneWidget,
+      );
 
-      await tester.tap(find.text('3. Lesion'));
+      await tester.tap(find.text('3. Lesion (Opt)'));
       await tester.pumpAndSettle();
       expect(
         find.text('Step 3: TBI / Stroke Lesion Mask Editor'),
         findsOneWidget,
       );
+      expect(find.text('Asymmetry Pre-Mask'), findsOneWidget);
 
       await tester.tap(find.text('4. Denoise').last);
       await tester.pumpAndSettle();
@@ -146,6 +155,23 @@ void main() {
     );
     expect(preprocSession.confoundsPath, p([preprocDir.path, 'confounds.tsv']));
     expect(preprocSession.rawT1Path, isEmpty);
+  });
+
+  test('guessDicomRole detects companion modalities and stage tooltips include citations', () {
+    expect(FmriSessionState.guessDicomRole('t2_flair_sag'), 'flair');
+    expect(FmriSessionState.guessDicomRole('SPACE_T2w_iso'), 't2w');
+    expect(FmriSessionState.guessDicomRole('SpinEcho_FieldMap_PA', fileCount: 6), 'fmap_revpe');
+    expect(FmriSessionState.guessDicomRole('fMRI_rest_AP', fileCount: 6), 'fmap_revpe');
+    expect(FmriSessionState.guessDicomRole('fMRI_rest_AP', fileCount: 450), 'bold');
+    expect(FmriWorkspacePage.preprocStageTooltips.length, 10);
+    expect(
+      FmriWorkspacePage.preprocStageTooltips['t1_n4_and_brain_extraction'],
+      contains('Tustison'),
+    );
+    expect(
+      FmriWorkspacePage.preprocStageTooltips['atlas_and_coverage'],
+      contains('Schaefer'),
+    );
   });
 
   test('UpdateChecker compares versions and matches OS assets', () {

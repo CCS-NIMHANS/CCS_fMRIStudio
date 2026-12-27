@@ -80,22 +80,45 @@ class FmriWorkspacePage extends StatefulWidget {
   final bool enableRustProbe;
   final bool enableSidecarProbe;
 
+  static const Map<String, String> preprocStageTooltips = {
+    'load_inputs':
+        'Loads and validates raw T1w, 4D BOLD, BIDS JSON metadata, and MNI152NLin6Asym reference grids (checking disk headroom and orientation).',
+    't1_n4_and_brain_extraction':
+        'Removes MRI intensity inhomogeneity with N4 bias-field correction (Tustison et al., 2010) and skull-strips via 2 mm template-based SyN brain extraction (Avants et al., 2008).',
+    't1_atropos_segmentation':
+        'Segments the skull-stripped T1w into CSF, GM, and WM posteriors using Atropos 3-class MRF K-means and builds eroded aCompCor nuisance masks (Avants et al., 2011; Behzadi et al., 2007).',
+    't1_to_mni':
+        'Nonlinearly registers the T1w brain to MNI152NLin6Asym using ANTs SyN/SyNQuick with optional lesion cost-function masking or enantiomorphic healing (Avants et al., 2008; Brett et al., 2001).',
+    'bold_slice_timing':
+        'Aligns interleaved EPI slices to the mid-TR acquisition time using Fourier phase shifting when SliceTiming is present in the BIDS JSON (Sladky et al., 2011).',
+    'bold_motion_estimation':
+        'Estimates 6-DOF rigid head motion per volume against the mean BOLD reference with retry QC, Power FD, and outlier flagging (Power et al., 2012, 2014).',
+    'boldref_to_t1_rigid':
+        'Rigidly coregisters the (optionally SDC-unwarped) EPI reference volume to the skull-stripped native T1w anatomy (Avants et al., 2008; Andersson et al., 2003).',
+    'single_interpolation_resampling':
+        'Composes motion, optional reverse-PE SDC midpoint warp, EPI→T1w, and T1w→MNI into a single resampling step onto the 2 mm grid to avoid repeated blurring (Andersson et al., 2003).',
+    'masks_to_mni':
+        'Transforms eroded WM, CSF, GM, brain, and optional lesion masks into MNI space for nuisance regression and ROI protection (Behzadi et al., 2007).',
+    'atlas_and_coverage':
+        'Parcellates into Schaefer-400 (7 networks) in native FSL MNI152NLin6Asym 2 mm space and computes per-parcel EPI signal coverage QC (Schaefer et al., 2018).',
+  };
+
   @override
   State<FmriWorkspacePage> createState() => _FmriWorkspacePageState();
 }
 
 class _FmriWorkspacePageState extends State<FmriWorkspacePage> {
-  static const List<(String key, String label)> _preprocStages = [
-    ('load_inputs', 'Load T1w & 4D BOLD'),
-    ('t1_n4_and_brain_extraction', 'N4 + Brain Extraction'),
-    ('t1_atropos_segmentation', 'Atropos Tissue WM/CSF'),
-    ('t1_to_mni', 'Nonlinear MNI Warp'),
-    ('bold_slice_timing', 'Slice-Timing Correction'),
-    ('bold_motion_estimation', '4D Motion Estimation'),
-    ('boldref_to_t1_rigid', 'BOLD -> T1w Align'),
-    ('single_interpolation_resampling', 'One-Shot BOLD -> MNI'),
-    ('masks_to_mni', 'WM/CSF Masks -> MNI'),
-    ('atlas_and_coverage', 'Schaefer-400 + Coverage QC'),
+  static const List<(String key, String label, double weight)> _preprocStages = [
+    ('load_inputs', 'Load T1w & 4D BOLD', 0.02),
+    ('t1_n4_and_brain_extraction', 'N4 + Brain Extraction', 0.24),
+    ('t1_atropos_segmentation', 'Atropos Tissue WM/CSF', 0.08),
+    ('t1_to_mni', 'Nonlinear MNI Warp', 0.22),
+    ('bold_slice_timing', 'Slice-Timing Correction', 0.03),
+    ('bold_motion_estimation', '4D Motion Estimation', 0.26),
+    ('boldref_to_t1_rigid', 'BOLD -> T1w Align', 0.03),
+    ('single_interpolation_resampling', 'One-Shot BOLD -> MNI', 0.09),
+    ('masks_to_mni', 'WM/CSF Masks -> MNI', 0.02),
+    ('atlas_and_coverage', 'Schaefer-400 + Coverage QC', 0.01),
   ];
 
   final FmriSessionState _session = FmriSessionState();
@@ -104,12 +127,18 @@ class _FmriWorkspacePageState extends State<FmriWorkspacePage> {
   // Step 1 controllers
   final _t1DicomCtrl = TextEditingController();
   final _boldDicomCtrl = TextEditingController();
+  final _flairDicomCtrl = TextEditingController();
+  final _t2wDicomCtrl = TextEditingController();
+  final _revPeDicomCtrl = TextEditingController();
   final _dicomOutCtrl = TextEditingController();
   final _inspectNiftiCtrl = TextEditingController();
 
   // Step 2 controllers & live stage state
   final _rawT1Ctrl = TextEditingController();
   final _rawBoldCtrl = TextEditingController();
+  final _rawFlairCtrl = TextEditingController();
+  final _rawT2wCtrl = TextEditingController();
+  final _revPeBoldCtrl = TextEditingController();
   final _preprocOutCtrl = TextEditingController();
   final _preprocLesionCtrl = TextEditingController();
   final _customTemplateCtrl = TextEditingController();
@@ -131,12 +160,13 @@ class _FmriWorkspacePageState extends State<FmriWorkspacePage> {
   rust_api.EngineInfo? _engineInfo;
   String? _engineError;
   bool _checkingUpdates = false;
-  bool _sidecarBannerDismissed = false;
+  bool _didAutoPromptSidecarSetup = false;
   bool _pickerBusy = false;
 
   // Live progress banner & elapsed timer
   bool _busy = false;
   double? _taskProgress; // null = indeterminate, 0..1 = determinate
+  double? _taskEstimatedTotalSeconds;
   String _taskStageLabel = '';
   int _elapsedSeconds = 0;
   Timer? _taskTimer;
@@ -187,6 +217,14 @@ class _FmriWorkspacePageState extends State<FmriWorkspacePage> {
   void _onSidecarManagerChanged() {
     if (!mounted) return;
     final mgr = _session.sidecarManager;
+    if (mgr.phase == SidecarSetupPhase.needsSetup &&
+        !_didAutoPromptSidecarSetup &&
+        widget.enableSidecarProbe) {
+      _didAutoPromptSidecarSetup = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _openSidecarSetupDialog();
+      });
+    }
     if (mgr.phase == SidecarSetupPhase.settingUp && _busy) {
       setState(() {
         _taskStageLabel = 'First-time setup: ${mgr.stageMessage}';
@@ -213,9 +251,15 @@ class _FmriWorkspacePageState extends State<FmriWorkspacePage> {
 
     sync(_t1DicomCtrl, _session.t1DicomDir);
     sync(_boldDicomCtrl, _session.boldDicomDir);
+    sync(_flairDicomCtrl, _session.flairDicomDir);
+    sync(_t2wDicomCtrl, _session.t2wDicomDir);
+    sync(_revPeDicomCtrl, _session.revPeDicomDir);
     sync(_dicomOutCtrl, _session.dicomOutDir);
     sync(_rawT1Ctrl, _session.rawT1Path);
     sync(_rawBoldCtrl, _session.rawBoldPath);
+    sync(_rawFlairCtrl, _session.flairPath);
+    sync(_rawT2wCtrl, _session.t2wPath);
+    sync(_revPeBoldCtrl, _session.revPeBoldPath);
     sync(_preprocOutCtrl, _session.preprocOutDir);
     sync(_preprocLesionCtrl, _session.lesionMaskPath);
     sync(_boldMniCtrl, _session.boldMniPath);
@@ -236,12 +280,17 @@ class _FmriWorkspacePageState extends State<FmriWorkspacePage> {
     }
   }
 
-  void _startActivity(String label, {double? progress}) {
+  void _startActivity(
+    String label, {
+    double? progress,
+    double? estimatedTotalSeconds,
+  }) {
     _taskTimer?.cancel();
     setState(() {
       _busy = true;
       _taskStageLabel = label;
       _taskProgress = progress;
+      _taskEstimatedTotalSeconds = estimatedTotalSeconds;
       _elapsedSeconds = 0;
     });
     _taskTimer = Timer.periodic(const Duration(seconds: 1), (_) {
@@ -257,6 +306,7 @@ class _FmriWorkspacePageState extends State<FmriWorkspacePage> {
     setState(() {
       _busy = false;
       _taskProgress = null;
+      _taskEstimatedTotalSeconds = null;
     });
   }
 
@@ -286,10 +336,16 @@ class _FmriWorkspacePageState extends State<FmriWorkspacePage> {
     _session.dispose();
     _t1DicomCtrl.dispose();
     _boldDicomCtrl.dispose();
+    _flairDicomCtrl.dispose();
+    _t2wDicomCtrl.dispose();
+    _revPeDicomCtrl.dispose();
     _dicomOutCtrl.dispose();
     _inspectNiftiCtrl.dispose();
     _rawT1Ctrl.dispose();
     _rawBoldCtrl.dispose();
+    _rawFlairCtrl.dispose();
+    _rawT2wCtrl.dispose();
+    _revPeBoldCtrl.dispose();
     _preprocOutCtrl.dispose();
     _preprocLesionCtrl.dispose();
     _customTemplateCtrl.dispose();
@@ -442,14 +498,71 @@ class _FmriWorkspacePageState extends State<FmriWorkspacePage> {
     }
     _sidecarLog.clear();
     _statusMessage = 'Converting scanner DICOMs to BIDS NIfTI with dcm2niix…';
-    _startActivity('Converting scanner DICOMs with dcm2niix…');
+    final dicomArgs = <String>[
+      '--t1-dicom',
+      t1Dir,
+      '--bold-dicom',
+      boldDir,
+      '--out',
+      outDir,
+    ];
+    final flairDicom = _flairDicomCtrl.text.trim();
+    final t2wDicom = _t2wDicomCtrl.text.trim();
+    final revPeDicom = _revPeDicomCtrl.text.trim();
+    var hasCompanions = false;
+    if (flairDicom.isNotEmpty) {
+      dicomArgs.addAll(['--flair-dicom', flairDicom]);
+      hasCompanions = true;
+    }
+    if (t2wDicom.isNotEmpty) {
+      dicomArgs.addAll(['--t2w-dicom', t2wDicom]);
+      hasCompanions = true;
+    }
+    if (revPeDicom.isNotEmpty) {
+      dicomArgs.addAll(['--revpe-dicom', revPeDicom]);
+      hasCompanions = true;
+    }
+    _startActivity(
+      'Converting scanner DICOMs with dcm2niix…',
+      progress: 0.05,
+      estimatedTotalSeconds: hasCompanions ? 45 : 30,
+    );
     try {
       final code = await _session.runSidecarModule(
         module: 'ccs_fmri_sidecar.dicom_convert',
-        args: ['--t1-dicom', t1Dir, '--bold-dicom', boldDir, '--out', outDir],
+        args: dicomArgs,
         onLog: (line) {
           if (!mounted) return;
-          setState(() => _sidecarLog.add(line));
+          setState(() {
+            _sidecarLog.add(line);
+            final trimmed = line.trim();
+            if (trimmed.contains('[dicom] stage=t1w_start')) {
+              _taskStageLabel = 'Converting T1w anatomical DICOMs…';
+              _taskProgress = 0.08;
+            } else if (trimmed.contains('[dicom] stage=t1w_done')) {
+              _taskStageLabel = 'T1w converted — preparing BOLD conversion…';
+              _taskProgress = 0.30;
+            } else if (trimmed.contains('[dicom] stage=bold_start')) {
+              _taskStageLabel = 'Converting 4D BOLD fMRI DICOMs…';
+              _taskProgress = 0.35;
+            } else if (trimmed.contains('[dicom] stage=bold_done')) {
+              _taskStageLabel = hasCompanions
+                  ? 'BOLD converted — converting companion scans…'
+                  : 'BOLD converted — finalizing NIfTI headers…';
+              _taskProgress = hasCompanions ? 0.80 : 0.95;
+            } else if (trimmed.contains('[dicom] stage=companions_start')) {
+              _taskStageLabel = 'Converting companion DICOMs (FLAIR/T2w/Rev-PE)…';
+              _taskProgress = 0.84;
+            } else if (trimmed.contains('[dicom] stage=companions_done')) {
+              _taskStageLabel = 'All DICOM series converted!';
+              _taskProgress = 0.98;
+            }
+            if (_taskProgress != null &&
+                _taskProgress! >= 0.25 &&
+                _elapsedSeconds >= 3) {
+              _taskEstimatedTotalSeconds = _elapsedSeconds / _taskProgress!;
+            }
+          });
         },
       );
       if (code == 0) {
@@ -487,14 +600,31 @@ class _FmriWorkspacePageState extends State<FmriWorkspacePage> {
     if (m == null) return;
     final rawKey = m.group(1)!;
     final dur = m.group(2)!;
-    for (final (stageKey, _) in _preprocStages) {
+    if (rawKey == 'bold_sdc_unwarp') {
+      _taskStageLabel = 'Reverse-PE SDC unwarping completed ($dur)';
+      return;
+    }
+    if (rawKey.endsWith('_coreg_to_t1_and_mni')) {
+      _taskStageLabel = 'Companion coregistration completed ($dur)';
+      return;
+    }
+    for (final (stageKey, _, _) in _preprocStages) {
       if (rawKey == stageKey || rawKey.startsWith(stageKey)) {
         _stageDurations[stageKey] = dur;
         break;
       }
     }
+    var doneWeight = 0.0;
+    for (final (stageKey, _, w) in _preprocStages) {
+      if (_stageDurations.containsKey(stageKey)) {
+        doneWeight += w;
+      }
+    }
     final completed = _stageDurations.length;
-    _taskProgress = completed / _preprocStages.length;
+    _taskProgress = doneWeight.clamp(0.02, 1.0);
+    if (_elapsedSeconds >= 5 && doneWeight >= 0.05 && doneWeight < 1.0) {
+      _taskEstimatedTotalSeconds = _elapsedSeconds / doneWeight;
+    }
     if (completed < _preprocStages.length) {
       _taskStageLabel =
           'ANTsPy Preprocessing ($completed/${_preprocStages.length}): ${_preprocStages[completed].$2}…';
@@ -522,7 +652,8 @@ class _FmriWorkspacePageState extends State<FmriWorkspacePage> {
     _statusMessage = 'Running ANTsPy preprocessing ($_templateId, $_lesionMode)…';
     _startActivity(
       'ANTsPy Preprocessing (0/${_preprocStages.length}): ${_preprocStages.first.$2}…',
-      progress: 0.04,
+      progress: 0.02,
+      estimatedTotalSeconds: Platform.isWindows ? 420 : 95,
     );
 
     final args = <String>[
@@ -544,6 +675,15 @@ class _FmriWorkspacePageState extends State<FmriWorkspacePage> {
     }
     if (_preprocLesionCtrl.text.trim().isNotEmpty) {
       args.addAll(['--lesion-mask', _preprocLesionCtrl.text.trim()]);
+    }
+    if (_revPeBoldCtrl.text.trim().isNotEmpty) {
+      args.addAll(['--rev-pe', _revPeBoldCtrl.text.trim()]);
+    }
+    if (_rawFlairCtrl.text.trim().isNotEmpty) {
+      args.addAll(['--flair', _rawFlairCtrl.text.trim()]);
+    }
+    if (_rawT2wCtrl.text.trim().isNotEmpty) {
+      args.addAll(['--t2w', _rawT2wCtrl.text.trim()]);
     }
 
     try {
@@ -875,15 +1015,6 @@ class _FmriWorkspacePageState extends State<FmriWorkspacePage> {
     }
   }
 
-  Widget _stepIcon(IconData icon, bool ready) {
-    if (!ready) return Icon(icon);
-    return Badge(
-      backgroundColor: const Color(0xFF10B981),
-      smallSize: 8,
-      child: Icon(icon),
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     final step1Ready =
@@ -952,83 +1083,27 @@ class _FmriWorkspacePageState extends State<FmriWorkspacePage> {
             stepStates: [step1Ready, step2Ready, step3Ready, step4Ready, step5Ready],
             overallProgress: overallProgress,
           ),
-          if (!_sidecarBannerDismissed &&
-              (_session.sidecarManager.phase == SidecarSetupPhase.needsSetup ||
-                  _session.sidecarManager.phase == SidecarSetupPhase.error))
-            _buildSidecarSetupBanner(),
           if (_busy) _buildLiveActivityBanner(),
           Expanded(
-            child: Row(
+            child: IndexedStack(
+              index: _stepIndex,
               children: [
-                NavigationRail(
-                  selectedIndex: _stepIndex,
-                  backgroundColor: const Color(0xFF111827),
-                  labelType: NavigationRailLabelType.all,
-                  onDestinationSelected: (idx) =>
-                      setState(() => _stepIndex = idx),
-                  destinations: [
-                    NavigationRailDestination(
-                      icon: _stepIcon(
-                        Icons.drive_folder_upload_outlined,
-                        step1Ready,
-                      ),
-                      selectedIcon: _stepIcon(
-                        Icons.drive_folder_upload,
-                        step1Ready,
-                      ),
-                      label: const Text('1. Import'),
-                    ),
-                    NavigationRailDestination(
-                      icon: _stepIcon(Icons.auto_awesome_outlined, step2Ready),
-                      selectedIcon: _stepIcon(Icons.auto_awesome, step2Ready),
-                      label: const Text('2. Preprocess'),
-                    ),
-                    NavigationRailDestination(
-                      icon: _stepIcon(Icons.brush_outlined, step3Ready),
-                      selectedIcon: _stepIcon(Icons.brush, step3Ready),
-                      label: const Text('3. Lesion'),
-                    ),
-                    NavigationRailDestination(
-                      icon: _stepIcon(Icons.tune_outlined, step4Ready),
-                      selectedIcon: _stepIcon(Icons.tune, step4Ready),
-                      label: const Text('4. Denoise'),
-                    ),
-                    NavigationRailDestination(
-                      icon: _stepIcon(Icons.insights_outlined, step5Ready),
-                      selectedIcon: _stepIcon(Icons.insights, step5Ready),
-                      label: const Text('5. Results'),
-                    ),
-                    const NavigationRailDestination(
-                      icon: Icon(Icons.library_books_outlined),
-                      selectedIcon: Icon(Icons.library_books),
-                      label: Text('6. Batch'),
-                    ),
-                  ],
-                ),
-                const VerticalDivider(width: 1, color: Colors.white12),
-                Expanded(
-                  child: IndexedStack(
-                    index: _stepIndex,
-                    children: [
-                      _buildStep1Import(context),
-                      _buildStep2Preprocess(context),
-                      LesionEditorPanel(session: _session),
-                      _buildStep4Denoise(context),
-                      _buildStep5Results(context),
-                      BatchPanel(
-                        session: _session,
-                        templateId: _templateId,
-                        transform: _transform,
-                        lesionMode: _lesionMode,
-                        lowHz: _lowHz,
-                        highHz: _highHz,
-                        fdThresholdMm: _fdThresholdMm,
-                        maxDamagePct: _maxDamagePct,
-                        onOpenFolder: _openDirectoryInOs,
-                        onInspectSubject: _loadBatchSubject,
-                      ),
-                    ],
-                  ),
+                _buildStep1Import(context),
+                _buildStep2Preprocess(context),
+                LesionEditorPanel(session: _session),
+                _buildStep4Denoise(context),
+                _buildStep5Results(context),
+                BatchPanel(
+                  session: _session,
+                  templateId: _templateId,
+                  transform: _transform,
+                  lesionMode: _lesionMode,
+                  lowHz: _lowHz,
+                  highHz: _highHz,
+                  fdThresholdMm: _fdThresholdMm,
+                  maxDamagePct: _maxDamagePct,
+                  onOpenFolder: _openDirectoryInOs,
+                  onInspectSubject: _loadBatchSubject,
                 ),
               ],
             ),
@@ -1156,6 +1231,53 @@ class _FmriWorkspacePageState extends State<FmriWorkspacePage> {
                   ),
               ],
               const SizedBox(width: 12),
+              InkWell(
+                borderRadius: BorderRadius.circular(6),
+                onTap: () => setState(() => _stepIndex = 5),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 5,
+                  ),
+                  decoration: BoxDecoration(
+                    color: _stepIndex == 5
+                        ? const Color(0xFF0D9488).withValues(alpha: 0.28)
+                        : const Color(0xFF0F172A),
+                    borderRadius: BorderRadius.circular(6),
+                    border: Border.all(
+                      color: _stepIndex == 5
+                          ? const Color(0xFF2DD4BF)
+                          : Colors.white12,
+                    ),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        Icons.library_books_outlined,
+                        size: 14,
+                        color: _stepIndex == 5
+                            ? const Color(0xFF2DD4BF)
+                            : const Color(0xFF94A3B8),
+                      ),
+                      const SizedBox(width: 6),
+                      Text(
+                        '6. Batch',
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: _stepIndex == 5
+                              ? FontWeight.w600
+                              : FontWeight.normal,
+                          color: _stepIndex == 5
+                              ? Colors.white
+                              : const Color(0xFF94A3B8),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(width: 12),
               Text(
                 '$pct%',
                 style: const TextStyle(
@@ -1216,72 +1338,18 @@ class _FmriWorkspacePageState extends State<FmriWorkspacePage> {
     );
   }
 
-  Widget _buildSidecarSetupBanner() {
-    final mgr = _session.sidecarManager;
-    final isError = mgr.phase == SidecarSetupPhase.error;
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-      decoration: BoxDecoration(
-        color: isError ? const Color(0xFF450A0A) : const Color(0xFF1E293B),
-        border: Border(
-          bottom: BorderSide(
-            color: isError ? const Color(0xFFEF4444) : const Color(0xFFF59E0B),
-          ),
-        ),
-      ),
-      child: Row(
-        children: [
-          Icon(
-            isError ? Icons.error_outline : Icons.auto_fix_high,
-            size: 18,
-            color: isError ? const Color(0xFFFCA5A5) : const Color(0xFFFCD34D),
-          ),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Text(
-              isError
-                  ? 'Automatic Python 3.12 sidecar setup needs attention. ${mgr.lastError ?? ''}'
-                  : 'First-time setup: CCS fMRI Studio can automatically install its own isolated Python 3.12 & neuroimaging libraries (no manual Python installation needed).',
-              style: const TextStyle(fontSize: 12.5, color: Color(0xFFE2E8F0)),
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-            ),
-          ),
-          const SizedBox(width: 12),
-          FilledButton.tonalIcon(
-            onPressed: () {
-              unawaited(
-                mgr.ensureReady(
-                  ensureProjectDir: _session.ensureSidecarProjectDir,
-                  forceReinstall: isError,
-                  requireDcm2niix: true,
-                ),
-              );
-              _openSidecarSetupDialog();
-            },
-            icon: const Icon(Icons.download_for_offline_outlined, size: 16),
-            label: Text(isError ? 'Retry Setup' : 'Set Up Automatically'),
-          ),
-          const SizedBox(width: 8),
-          TextButton(
-            onPressed: _openSidecarSetupDialog,
-            child: const Text('Details'),
-          ),
-          IconButton(
-            tooltip: 'Dismiss',
-            icon: const Icon(Icons.close, size: 16),
-            onPressed: () => setState(() => _sidecarBannerDismissed = true),
-          ),
-        ],
-      ),
-    );
-  }
-
   Widget _buildLiveActivityBanner() {
     final pctLabel = _taskProgress != null
         ? ' (${(_taskProgress! * 100).round()}%)'
         : '';
+    String timeLabel = 'Elapsed: ${_formatElapsed(_elapsedSeconds)}';
+    if (_taskEstimatedTotalSeconds != null &&
+        _taskEstimatedTotalSeconds!.isFinite) {
+      final rem = (_taskEstimatedTotalSeconds! - _elapsedSeconds)
+          .round()
+          .clamp(0, 36000);
+      timeLabel = '$timeLabel · Est. left: ~${_formatElapsed(rem)}';
+    }
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
@@ -1315,7 +1383,7 @@ class _FmriWorkspacePageState extends State<FmriWorkspacePage> {
                 backgroundColor: const Color(0xFF0F172A),
                 visualDensity: VisualDensity.compact,
                 label: Text(
-                  'Elapsed: ${_formatElapsed(_elapsedSeconds)}',
+                  timeLabel,
                   style: const TextStyle(
                     fontSize: 12,
                     fontFamily: 'monospace',
@@ -1628,6 +1696,53 @@ class _FmriWorkspacePageState extends State<FmriWorkspacePage> {
                   ),
                 ],
               ),
+              if (_flairDicomCtrl.text.isNotEmpty ||
+                  _t2wDicomCtrl.text.isNotEmpty ||
+                  _revPeDicomCtrl.text.isNotEmpty) ...[
+                const SizedBox(height: 10),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 6,
+                  children: [
+                    if (_flairDicomCtrl.text.isNotEmpty)
+                      Chip(
+                        avatar: const Icon(
+                          Icons.check_circle,
+                          size: 15,
+                          color: Color(0xFF2DD4BF),
+                        ),
+                        label: Text(
+                          'FLAIR DICOM: ${FmriSessionState.basename(_flairDicomCtrl.text)}',
+                          style: const TextStyle(fontSize: 12),
+                        ),
+                      ),
+                    if (_t2wDicomCtrl.text.isNotEmpty)
+                      Chip(
+                        avatar: const Icon(
+                          Icons.check_circle,
+                          size: 15,
+                          color: Color(0xFF2DD4BF),
+                        ),
+                        label: Text(
+                          'T2w DICOM: ${FmriSessionState.basename(_t2wDicomCtrl.text)}',
+                          style: const TextStyle(fontSize: 12),
+                        ),
+                      ),
+                    if (_revPeDicomCtrl.text.isNotEmpty)
+                      Chip(
+                        avatar: const Icon(
+                          Icons.check_circle,
+                          size: 15,
+                          color: Color(0xFF2DD4BF),
+                        ),
+                        label: Text(
+                          'Rev-PE DICOM: ${FmriSessionState.basename(_revPeDicomCtrl.text)}',
+                          style: const TextStyle(fontSize: 12),
+                        ),
+                      ),
+                  ],
+                ),
+              ],
               const SizedBox(height: 12),
               Wrap(
                 spacing: 12,
@@ -1691,6 +1806,28 @@ class _FmriWorkspacePageState extends State<FmriWorkspacePage> {
                       ),
                       label: Text(
                         'FLAIR: ${FmriSessionState.basename(_session.flairPath)}',
+                      ),
+                    ),
+                  if (_session.t2wPath.isNotEmpty)
+                    Chip(
+                      avatar: const Icon(
+                        Icons.check_circle,
+                        size: 16,
+                        color: Color(0xFF2DD4BF),
+                      ),
+                      label: Text(
+                        'T2w: ${FmriSessionState.basename(_session.t2wPath)}',
+                      ),
+                    ),
+                  if (_session.revPeBoldPath.isNotEmpty)
+                    Chip(
+                      avatar: const Icon(
+                        Icons.check_circle,
+                        size: 16,
+                        color: Color(0xFF2DD4BF),
+                      ),
+                      label: Text(
+                        'Rev-PE: ${FmriSessionState.basename(_session.revPeBoldPath)}',
                       ),
                     ),
                 ],
@@ -1810,7 +1947,7 @@ class _FmriWorkspacePageState extends State<FmriWorkspacePage> {
                           DropdownMenuItem(
                             value: 'mni152_adult',
                             child: Text(
-                              'Adult TBI / MNI152NLin2009cAsym (2mm)',
+                              'Adult / MNI152NLin6Asym (2mm, Schaefer-native)',
                               overflow: TextOverflow.ellipsis,
                             ),
                           ),
@@ -1855,7 +1992,7 @@ class _FmriWorkspacePageState extends State<FmriWorkspacePage> {
                           DropdownMenuItem(
                             value: 'SyNQuick',
                             child: Text(
-                              'SyNQuick (~2 min)',
+                              'SyNQuick (Balanced — default)',
                               overflow: TextOverflow.ellipsis,
                             ),
                           ),
@@ -1926,6 +2063,50 @@ class _FmriWorkspacePageState extends State<FmriWorkspacePage> {
                         controller: _preprocLesionCtrl,
                         label: 'Optional Native T1w Lesion Mask',
                       ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                ExpansionTile(
+                  tilePadding: EdgeInsets.zero,
+                  childrenPadding: const EdgeInsets.only(bottom: 8),
+                  title: const Text(
+                    'Optional Companion Modalities (Reverse-PE SDC, FLAIR, T2w)',
+                    style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w500),
+                  ),
+                  subtitle: const Text(
+                    'Auto-populated when detected; reverse-PE enables symmetric SyN midpoint susceptibility unwarping.',
+                    style: TextStyle(fontSize: 11.5, color: Color(0xFF94A3B8)),
+                  ),
+                  children: [
+                    PathPickerField(
+                      controller: _revPeBoldCtrl,
+                      label: 'Optional Reverse-PE EPI (.nii / .nii.gz)',
+                      hint: 'Opposite phase-encoding (AP/PA) spin-echo or BOLD scan',
+                      onPicked: (p) {
+                        _session.revPeBoldPath = p;
+                        _session.notifyChanged();
+                      },
+                    ),
+                    const SizedBox(height: 8),
+                    PathPickerField(
+                      controller: _rawFlairCtrl,
+                      label: 'Optional 3D FLAIR (.nii / .nii.gz)',
+                      hint: 'Coregistered to T1w & MNI for lesion/WMH review',
+                      onPicked: (p) {
+                        _session.flairPath = p;
+                        _session.notifyChanged();
+                      },
+                    ),
+                    const SizedBox(height: 8),
+                    PathPickerField(
+                      controller: _rawT2wCtrl,
+                      label: 'Optional 3D T2w (.nii / .nii.gz)',
+                      hint: 'Coregistered to T1w & MNI',
+                      onPicked: (p) {
+                        _session.t2wPath = p;
+                        _session.notifyChanged();
+                      },
                     ),
                   ],
                 ),
@@ -2049,73 +2230,78 @@ class _FmriWorkspacePageState extends State<FmriWorkspacePage> {
     final dur = _stageDurations[keyName];
     final isDone = dur != null;
     final isActive = !isDone && index == activeIndex;
-    return Container(
-      width: 245,
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-      decoration: BoxDecoration(
-        color: isDone
-            ? const Color(0xFF052E16).withValues(alpha: 0.7)
-            : (isActive
-                ? const Color(0xFF0F292E)
-                : const Color(0xFF0F172A)),
-        borderRadius: BorderRadius.circular(8),
-        border: Border.all(
+    final tooltipMsg = FmriWorkspacePage.preprocStageTooltips[keyName] ?? label;
+    return Tooltip(
+      message: tooltipMsg,
+      waitDuration: const Duration(milliseconds: 250),
+      child: Container(
+        width: 245,
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+        decoration: BoxDecoration(
           color: isDone
-              ? const Color(0xFF10B981)
-              : (isActive ? const Color(0xFF2DD4BF) : Colors.white12),
-        ),
-      ),
-      child: Row(
-        children: [
-          if (isDone)
-            const Icon(Icons.check_circle, size: 18, color: Color(0xFF10B981))
-          else if (isActive)
-            const SizedBox(
-              width: 16,
-              height: 16,
-              child: CircularProgressIndicator(strokeWidth: 2),
-            )
-          else
-            const Icon(
-              Icons.radio_button_unchecked,
-              size: 16,
-              color: Color(0xFF475569),
-            ),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  label,
-                  style: TextStyle(
-                    fontSize: 12.5,
-                    fontWeight: isDone || isActive
-                        ? FontWeight.w600
-                        : FontWeight.normal,
-                    color: isDone || isActive
-                        ? Colors.white
-                        : const Color(0xFF94A3B8),
-                  ),
-                  overflow: TextOverflow.ellipsis,
-                ),
-                Text(
-                  isDone
-                      ? 'Completed in $dur'
-                      : (isActive ? 'Running…' : 'Pending'),
-                  style: TextStyle(
-                    fontSize: 11,
-                    color: isDone
-                        ? const Color(0xFF6EE7B7)
-                        : (isActive
-                            ? const Color(0xFF2DD4BF)
-                            : const Color(0xFF64748B)),
-                  ),
-                ),
-              ],
-            ),
+              ? const Color(0xFF052E16).withValues(alpha: 0.7)
+              : (isActive
+                  ? const Color(0xFF0F292E)
+                  : const Color(0xFF0F172A)),
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(
+            color: isDone
+                ? const Color(0xFF10B981)
+                : (isActive ? const Color(0xFF2DD4BF) : Colors.white12),
           ),
-        ],
+        ),
+        child: Row(
+          children: [
+            if (isDone)
+              const Icon(Icons.check_circle, size: 18, color: Color(0xFF10B981))
+            else if (isActive)
+              const SizedBox(
+                width: 16,
+                height: 16,
+                child: CircularProgressIndicator(strokeWidth: 2),
+              )
+            else
+              const Icon(
+                Icons.radio_button_unchecked,
+                size: 16,
+                color: Color(0xFF475569),
+              ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    label,
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: isDone || isActive
+                          ? FontWeight.w600
+                          : FontWeight.normal,
+                      color: isDone || isActive
+                          ? Colors.white
+                          : const Color(0xFF94A3B8),
+                    ),
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  Text(
+                    isDone
+                        ? 'Completed in $dur'
+                        : (isActive ? 'Running…' : 'Pending'),
+                    style: TextStyle(
+                      fontSize: 11,
+                      color: isDone
+                          ? const Color(0xFF6EE7B7)
+                          : (isActive
+                              ? const Color(0xFF2DD4BF)
+                              : const Color(0xFF64748B)),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }

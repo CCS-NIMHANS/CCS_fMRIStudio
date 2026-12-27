@@ -89,6 +89,7 @@ abstract class RustLibApi extends BaseApi {
     required double lowHz,
     required double highHz,
     String? outDir,
+    required bool useLongestCleanSegment,
   });
 
   Future<GraphTheorySummaryDto> crateApiComputeGraphTheory({
@@ -240,6 +241,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     required double lowHz,
     required double highHz,
     String? outDir,
+    required bool useLongestCleanSegment,
   }) {
     return handler.executeNormal(
       NormalTask(
@@ -250,6 +252,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           sse_encode_f_64(lowHz, serializer);
           sse_encode_f_64(highHz, serializer);
           sse_encode_opt_String(outDir, serializer);
+          sse_encode_bool(useLongestCleanSegment, serializer);
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
@@ -262,7 +265,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeErrorData: sse_decode_AnyhowException,
         ),
         constMeta: kCrateApiComputeCachedDynamicsConstMeta,
-        argValues: [windowLen, step, lowHz, highHz, outDir],
+        argValues: [
+          windowLen,
+          step,
+          lowHz,
+          highHz,
+          outDir,
+          useLongestCleanSegment,
+        ],
         apiImpl: this,
       ),
     );
@@ -271,7 +281,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   TaskConstMeta get kCrateApiComputeCachedDynamicsConstMeta =>
       const TaskConstMeta(
         debugName: "compute_cached_dynamics",
-        argNames: ["windowLen", "step", "lowHz", "highHz", "outDir"],
+        argNames: [
+          "windowLen",
+          "step",
+          "lowHz",
+          "highHz",
+          "outDir",
+          "useLongestCleanSegment",
+        ],
       );
 
   @override
@@ -926,33 +943,37 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   DynamicsSummaryDto dco_decode_dynamics_summary_dto(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 24)
-      throw Exception('unexpected arr length: expect 24 but see ${arr.length}');
+    if (arr.length != 28)
+      throw Exception('unexpected arr length: expect 28 but see ${arr.length}');
     return DynamicsSummaryDto(
       nIntactRois: dco_decode_u_32(arr[0]),
       lowHz: dco_decode_f_64(arr[1]),
       highHz: dco_decode_f_64(arr[2]),
       windowLen: dco_decode_u_32(arr[3]),
       step: dco_decode_u_32(arr[4]),
-      acw0Mean: dco_decode_f_64(arr[5]),
-      acw50Mean: dco_decode_f_64(arr[6]),
-      aucRectMean: dco_decode_f_64(arr[7]),
-      aucTrapMean: dco_decode_f_64(arr[8]),
-      lzcMean: dco_decode_f_64(arr[9]),
-      sampenMean: dco_decode_f_64(arr[10]),
-      medFMean: dco_decode_f_64(arr[11]),
-      seMean: dco_decode_f_64(arr[12]),
-      pleMean: dco_decode_f_64(arr[13]),
-      networks: dco_decode_list_network_dynamics_dto(arr[14]),
-      exportedCsvPath: dco_decode_opt_String(arr[15]),
-      anovaFAcw0: dco_decode_f_64(arr[16]),
-      anovaPAcw0: dco_decode_f_64(arr[17]),
-      anovaFLzc: dco_decode_f_64(arr[18]),
-      anovaPLzc: dco_decode_f_64(arr[19]),
-      anovaFSampen: dco_decode_f_64(arr[20]),
-      anovaPSampen: dco_decode_f_64(arr[21]),
-      anovaFPle: dco_decode_f_64(arr[22]),
-      anovaPPle: dco_decode_f_64(arr[23]),
+      segmentStart: dco_decode_u_32(arr[5]),
+      segmentLen: dco_decode_u_32(arr[6]),
+      maxContiguousScrubbed: dco_decode_u_32(arr[7]),
+      segmentNote: dco_decode_String(arr[8]),
+      acw0Mean: dco_decode_f_64(arr[9]),
+      acw50Mean: dco_decode_f_64(arr[10]),
+      aucRectMean: dco_decode_f_64(arr[11]),
+      aucTrapMean: dco_decode_f_64(arr[12]),
+      lzcMean: dco_decode_f_64(arr[13]),
+      sampenMean: dco_decode_f_64(arr[14]),
+      medFMean: dco_decode_f_64(arr[15]),
+      seMean: dco_decode_f_64(arr[16]),
+      pleMean: dco_decode_f_64(arr[17]),
+      networks: dco_decode_list_network_dynamics_dto(arr[18]),
+      exportedCsvPath: dco_decode_opt_String(arr[19]),
+      anovaFAcw0: dco_decode_f_64(arr[20]),
+      anovaPAcw0: dco_decode_f_64(arr[21]),
+      anovaFLzc: dco_decode_f_64(arr[22]),
+      anovaPLzc: dco_decode_f_64(arr[23]),
+      anovaFSampen: dco_decode_f_64(arr[24]),
+      anovaPSampen: dco_decode_f_64(arr[25]),
+      anovaFPle: dco_decode_f_64(arr[26]),
+      anovaPPle: dco_decode_f_64(arr[27]),
     );
   }
 
@@ -1264,14 +1285,17 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   RoiTimeseriesDetailDto dco_decode_roi_timeseries_detail_dto(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 5)
-      throw Exception('unexpected arr length: expect 5 but see ${arr.length}');
+    if (arr.length != 8)
+      throw Exception('unexpected arr length: expect 8 but see ${arr.length}');
     return RoiTimeseriesDetailDto(
       trSec: dco_decode_f_64(arr[0]),
       fdTrace: dco_decode_list_prim_f_32_strict(arr[1]),
       scrubbedIndices: dco_decode_list_prim_u_32_strict(arr[2]),
-      traces: dco_decode_list_roi_trace_dto(arr[3]),
-      pairwise: dco_decode_opt_box_autoadd_pairwise_coupling_dto(arr[4]),
+      maxContiguousScrubbed: dco_decode_u_32(arr[3]),
+      longestCleanStart: dco_decode_u_32(arr[4]),
+      longestCleanLen: dco_decode_u_32(arr[5]),
+      traces: dco_decode_list_roi_trace_dto(arr[6]),
+      pairwise: dco_decode_opt_box_autoadd_pairwise_coupling_dto(arr[7]),
     );
   }
 
@@ -1279,8 +1303,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   RoiTraceDto dco_decode_roi_trace_dto(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 10)
-      throw Exception('unexpected arr length: expect 10 but see ${arr.length}');
+    if (arr.length != 11)
+      throw Exception('unexpected arr length: expect 11 but see ${arr.length}');
     return RoiTraceDto(
       roiIndex: dco_decode_u_32(arr[0]),
       label: dco_decode_String(arr[1]),
@@ -1289,9 +1313,10 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       varianceRemovedPct: dco_decode_f_64(arr[4]),
       rawZ: dco_decode_list_prim_f_32_strict(arr[5]),
       cleanZ: dco_decode_list_prim_f_32_strict(arr[6]),
-      psdFreqs: dco_decode_list_prim_f_32_strict(arr[7]),
-      rawPsd: dco_decode_list_prim_f_32_strict(arr[8]),
-      cleanPsd: dco_decode_list_prim_f_32_strict(arr[9]),
+      cleanHpZ: dco_decode_list_prim_f_32_strict(arr[7]),
+      psdFreqs: dco_decode_list_prim_f_32_strict(arr[8]),
+      rawPsd: dco_decode_list_prim_f_32_strict(arr[9]),
+      cleanPsd: dco_decode_list_prim_f_32_strict(arr[10]),
     );
   }
 
@@ -1426,6 +1451,10 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_highHz = sse_decode_f_64(deserializer);
     var var_windowLen = sse_decode_u_32(deserializer);
     var var_step = sse_decode_u_32(deserializer);
+    var var_segmentStart = sse_decode_u_32(deserializer);
+    var var_segmentLen = sse_decode_u_32(deserializer);
+    var var_maxContiguousScrubbed = sse_decode_u_32(deserializer);
+    var var_segmentNote = sse_decode_String(deserializer);
     var var_acw0Mean = sse_decode_f_64(deserializer);
     var var_acw50Mean = sse_decode_f_64(deserializer);
     var var_aucRectMean = sse_decode_f_64(deserializer);
@@ -1451,6 +1480,10 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       highHz: var_highHz,
       windowLen: var_windowLen,
       step: var_step,
+      segmentStart: var_segmentStart,
+      segmentLen: var_segmentLen,
+      maxContiguousScrubbed: var_maxContiguousScrubbed,
+      segmentNote: var_segmentNote,
       acw0Mean: var_acw0Mean,
       acw50Mean: var_acw50Mean,
       aucRectMean: var_aucRectMean,
@@ -1944,6 +1977,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_trSec = sse_decode_f_64(deserializer);
     var var_fdTrace = sse_decode_list_prim_f_32_strict(deserializer);
     var var_scrubbedIndices = sse_decode_list_prim_u_32_strict(deserializer);
+    var var_maxContiguousScrubbed = sse_decode_u_32(deserializer);
+    var var_longestCleanStart = sse_decode_u_32(deserializer);
+    var var_longestCleanLen = sse_decode_u_32(deserializer);
     var var_traces = sse_decode_list_roi_trace_dto(deserializer);
     var var_pairwise = sse_decode_opt_box_autoadd_pairwise_coupling_dto(
       deserializer,
@@ -1952,6 +1988,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       trSec: var_trSec,
       fdTrace: var_fdTrace,
       scrubbedIndices: var_scrubbedIndices,
+      maxContiguousScrubbed: var_maxContiguousScrubbed,
+      longestCleanStart: var_longestCleanStart,
+      longestCleanLen: var_longestCleanLen,
       traces: var_traces,
       pairwise: var_pairwise,
     );
@@ -1967,6 +2006,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_varianceRemovedPct = sse_decode_f_64(deserializer);
     var var_rawZ = sse_decode_list_prim_f_32_strict(deserializer);
     var var_cleanZ = sse_decode_list_prim_f_32_strict(deserializer);
+    var var_cleanHpZ = sse_decode_list_prim_f_32_strict(deserializer);
     var var_psdFreqs = sse_decode_list_prim_f_32_strict(deserializer);
     var var_rawPsd = sse_decode_list_prim_f_32_strict(deserializer);
     var var_cleanPsd = sse_decode_list_prim_f_32_strict(deserializer);
@@ -1978,6 +2018,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       varianceRemovedPct: var_varianceRemovedPct,
       rawZ: var_rawZ,
       cleanZ: var_cleanZ,
+      cleanHpZ: var_cleanHpZ,
       psdFreqs: var_psdFreqs,
       rawPsd: var_rawPsd,
       cleanPsd: var_cleanPsd,
@@ -2109,6 +2150,10 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_f_64(self.highHz, serializer);
     sse_encode_u_32(self.windowLen, serializer);
     sse_encode_u_32(self.step, serializer);
+    sse_encode_u_32(self.segmentStart, serializer);
+    sse_encode_u_32(self.segmentLen, serializer);
+    sse_encode_u_32(self.maxContiguousScrubbed, serializer);
+    sse_encode_String(self.segmentNote, serializer);
     sse_encode_f_64(self.acw0Mean, serializer);
     sse_encode_f_64(self.acw50Mean, serializer);
     sse_encode_f_64(self.aucRectMean, serializer);
@@ -2477,6 +2522,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_f_64(self.trSec, serializer);
     sse_encode_list_prim_f_32_strict(self.fdTrace, serializer);
     sse_encode_list_prim_u_32_strict(self.scrubbedIndices, serializer);
+    sse_encode_u_32(self.maxContiguousScrubbed, serializer);
+    sse_encode_u_32(self.longestCleanStart, serializer);
+    sse_encode_u_32(self.longestCleanLen, serializer);
     sse_encode_list_roi_trace_dto(self.traces, serializer);
     sse_encode_opt_box_autoadd_pairwise_coupling_dto(self.pairwise, serializer);
   }
@@ -2491,6 +2539,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_f_64(self.varianceRemovedPct, serializer);
     sse_encode_list_prim_f_32_strict(self.rawZ, serializer);
     sse_encode_list_prim_f_32_strict(self.cleanZ, serializer);
+    sse_encode_list_prim_f_32_strict(self.cleanHpZ, serializer);
     sse_encode_list_prim_f_32_strict(self.psdFreqs, serializer);
     sse_encode_list_prim_f_32_strict(self.rawPsd, serializer);
     sse_encode_list_prim_f_32_strict(self.cleanPsd, serializer);

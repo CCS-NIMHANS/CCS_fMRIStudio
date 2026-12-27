@@ -148,50 +148,86 @@ mod tests {
     #[test]
     fn test_lesion_asymmetry_magic_wand_brush_and_morphology() {
         let mut t1 = Array3::<f32>::from_elem((16, 16, 16), 100.0);
-        // Create hypointense left-side focal lesion cavity (x in 2..6, y in 5..9, z in 5..9).
+        // Add bright scalp-like outer shell rim that must be excluded by brain mask erosion.
+        for z in 0..16 {
+            for y in 0..16 {
+                for x in 0..16 {
+                    if x == 0 || x == 15 || y == 0 || y == 15 || z == 0 || z == 15 {
+                        t1[[x, y, z]] = 200.0;
+                    }
+                }
+            }
+        }
+        t1[[0, 7, 7]] = 10.0; // asymmetric outer rim artifact (must be ignored)
+        let mut brain_mask = Array3::<u8>::zeros((16, 16, 16));
+        for z in 1..15 {
+            for y in 1..15 {
+                for x in 1..15 {
+                    brain_mask[[x, y, z]] = 1;
+                }
+            }
+        }
+        // Create hypointense left-side focal lesion cavity (x in 3..7, y in 5..9, z in 5..9).
         for z in 5..9 {
             for y in 5..9 {
-                for x in 2..6 {
+                for x in 3..7 {
                     t1[[x, y, z]] = 20.0;
                 }
             }
         }
 
-        let (_zmap, auto_mask, summary) =
-            compute_hemispheric_asymmetry(t1.view(), None, [2.0, 2.0, 2.0], None, 2.0).unwrap();
+        let (_zmap, auto_mask, summary) = compute_hemispheric_asymmetry(
+            t1.view(),
+            None,
+            Some(brain_mask.view()),
+            [2.0, 2.0, 2.0],
+            None,
+            2.0,
+        )
+        .unwrap();
         assert!(summary.voxel_count >= 50);
         assert_eq!(summary.dominant_hemisphere, "Left");
-        assert_eq!(auto_mask[[3, 6, 6]], 1);
+        assert_eq!(auto_mask[[4, 6, 6]], 1);
+        assert_eq!(auto_mask[[0, 7, 7]], 0);
+        assert_eq!(auto_mask[[1, 7, 7]], 0);
+
+        // Fallback path (brain_mask = None) must also ignore the outer rim artifact.
+        let (_zmap2, auto_mask_fb, summary_fb) =
+            compute_hemispheric_asymmetry(t1.view(), None, None, [2.0, 2.0, 2.0], None, 2.0)
+                .unwrap();
+        assert!(summary_fb.voxel_count >= 40);
+        assert_eq!(auto_mask_fb[[0, 7, 7]], 0);
+        assert_eq!(auto_mask_fb[[1, 7, 7]], 0);
 
         // Magic wand on blank mask should fill the 4x4x4 = 64 voxel lesion cavity.
         let mut wand_mask = Array3::<u8>::zeros((16, 16, 16));
-        let added = magic_wand_3d(t1.view(), &mut wand_mask, [3, 6, 6], 5.0).unwrap();
+        let added = magic_wand_3d(t1.view(), &mut wand_mask, [4, 6, 6], 5.0).unwrap();
         assert_eq!(added, 64);
 
         // Create an interior hole & a small 2-voxel island, then test fill_holes + remove_small_islands.
-        wand_mask[[3, 6, 6]] = 0;
+        wand_mask[[4, 6, 6]] = 0;
         let filled = fill_holes_3d(wand_mask.view());
-        assert_eq!(filled[[3, 6, 6]], 1);
+        assert_eq!(filled[[4, 6, 6]], 1);
 
         let mut with_island = filled.clone();
         with_island[[14, 14, 14]] = 1;
         with_island[[14, 14, 13]] = 1;
         let cleaned = remove_small_islands_3d(with_island.view(), 10);
         assert_eq!(cleaned[[14, 14, 14]], 0);
-        assert_eq!(cleaned[[3, 6, 6]], 1);
+        assert_eq!(cleaned[[4, 6, 6]], 1);
 
         // Brush paint/erase + dilation + tissue subtraction.
         let mut brush_mask = cleaned.clone();
-        apply_spherical_brush(&mut brush_mask, [3, 6, 6], 1.0, true, Some(OrthoPlane::Axial)).unwrap();
-        assert_eq!(brush_mask[[3, 6, 6]], 0);
+        apply_spherical_brush(&mut brush_mask, [4, 6, 6], 1.0, true, Some(OrthoPlane::Axial)).unwrap();
+        assert_eq!(brush_mask[[4, 6, 6]], 0);
 
         let dilated = dilate_mask_3d(cleaned.view(), 1);
-        assert_eq!(dilated[[6, 6, 6]], 1); // 1 voxel rim outside x=2..6
+        assert_eq!(dilated[[7, 6, 6]], 1); // 1 voxel rim outside x=3..7
 
         let wm = Array3::<u8>::from_elem((16, 16, 16), 1);
         let wm_safe = subtract_lesion_from_mask(wm.view(), cleaned.view(), 1).unwrap();
-        assert_eq!(wm_safe[[3, 6, 6]], 0);
-        assert_eq!(wm_safe[[6, 6, 6]], 0);
+        assert_eq!(wm_safe[[4, 6, 6]], 0);
+        assert_eq!(wm_safe[[7, 6, 6]], 0);
         assert_eq!(wm_safe[[12, 12, 12]], 1);
 
         // Render slice with lesion overlay and verify red dominance on masked pixels.
@@ -205,8 +241,8 @@ mod tests {
             0.4,
         )
         .unwrap();
-        // Axial flips Y: row = ny - 1 - y = 15 - 6 = 9, col = x = 3.
-        let p_idx = (9 * 16 + 3) * 4;
+        // Axial flips Y: row = ny - 1 - y = 15 - 6 = 9, col = x = 4.
+        let p_idx = (9 * 16 + 4) * 4;
         assert!(rgba.rgba[p_idx] > rgba.rgba[p_idx + 1]);
 
         // Round-trip save_mask_u8_nifti -> load_mask_u8 preserves exact voxel coordinates.
@@ -217,9 +253,21 @@ mod tests {
         WriterOptions::new(&ref_path).write_nifti(&t1).unwrap();
         save_mask_u8_nifti(cleaned.view(), &ref_path, &mask_path).unwrap();
         let reloaded = load_mask_u8(&mask_path).unwrap();
-        assert_eq!(reloaded[[3, 6, 6]], 1);
+        assert_eq!(reloaded[[4, 6, 6]], 1);
         assert_eq!(reloaded[[14, 14, 14]], 0);
         let _ = std::fs::remove_dir_all(&tmp_dir);
+    }
+
+    #[test]
+    fn test_scrub_segment_helpers() {
+        let scrubbed = vec![0, 1, 2, 10, 11, 12, 13, 14, 30];
+        assert_eq!(crate::api::max_contiguous_scrubbed(50, &scrubbed), 5);
+        assert_eq!(crate::api::longest_clean_segment(50, &scrubbed), (31, 19));
+        assert_eq!(crate::api::max_contiguous_scrubbed(20, &[]), 0);
+        assert_eq!(crate::api::longest_clean_segment(20, &[]), (0, 20));
+        assert_eq!(crate::api::longest_clean_segment(0, &scrubbed), (0, 0));
+        assert_eq!(crate::api::max_contiguous_scrubbed(5, &[0, 1, 2, 3, 4]), 5);
+        assert_eq!(crate::api::longest_clean_segment(5, &[0, 1, 2, 3, 4]), (0, 0));
     }
 
     #[test]

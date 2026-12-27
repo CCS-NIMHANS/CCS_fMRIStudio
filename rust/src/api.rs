@@ -168,6 +168,7 @@ pub struct RoiTraceDto {
     pub variance_removed_pct: f64,
     pub raw_z: Vec<f32>,
     pub clean_z: Vec<f32>,
+    pub clean_hp_z: Vec<f32>,
     pub psd_freqs: Vec<f32>,
     pub raw_psd: Vec<f32>,
     pub clean_psd: Vec<f32>,
@@ -189,6 +190,9 @@ pub struct RoiTimeseriesDetailDto {
     pub tr_sec: f64,
     pub fd_trace: Vec<f32>,
     pub scrubbed_indices: Vec<u32>,
+    pub max_contiguous_scrubbed: u32,
+    pub longest_clean_start: u32,
+    pub longest_clean_len: u32,
     pub traces: Vec<RoiTraceDto>,
     pub pairwise: Option<PairwiseCouplingDto>,
 }
@@ -225,6 +229,10 @@ pub struct DynamicsSummaryDto {
     pub high_hz: f64,
     pub window_len: u32,
     pub step: u32,
+    pub segment_start: u32,
+    pub segment_len: u32,
+    pub max_contiguous_scrubbed: u32,
+    pub segment_note: String,
     pub acw0_mean: f64,
     pub acw50_mean: f64,
     pub auc_rect_mean: f64,
@@ -391,9 +399,31 @@ pub fn auto_segment_lesion_asymmetry(
         _ => None,
     };
 
+    // Auto-detect a sibling brain mask matching T1w dimensions so scalp/dura are never scored.
+    let mut brain_mask_3d: Option<Array3<u8>> = None;
+    if let Some(parent) = t1_p.parent() {
+        for candidate in [
+            "t1w_brain_mask.nii.gz",
+            "t1w_brain_mask.nii",
+            "brain_mask_mni.nii.gz",
+            "brain_mask_mni.nii",
+        ] {
+            let cp = parent.join(candidate);
+            if cp.is_file() {
+                if let Ok(bm) = load_mask_u8(&cp) {
+                    if bm.shape() == t1_3d.shape() {
+                        brain_mask_3d = Some(bm);
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
     let (_z_map, mask, summary) = compute_hemispheric_asymmetry(
         t1_3d.view(),
         flair_3d.as_ref().map(|f| f.view()),
+        brain_mask_3d.as_ref().map(|b| b.view()),
         hdr.voxel_sizes,
         Some(hdr.affine),
         z_threshold,
@@ -1394,6 +1424,64 @@ fn robust_zscore_f32(vals: &[f64]) -> Vec<f32> {
     zscore_f32(vals)
 }
 
+pub(crate) fn longest_clean_segment(nt: usize, scrubbed_indices: &[u32]) -> (usize, usize) {
+    if nt == 0 {
+        return (0, 0);
+    }
+    let mut bad = vec![false; nt];
+    for &idx in scrubbed_indices {
+        let i = idx as usize;
+        if i < nt {
+            bad[i] = true;
+        }
+    }
+    let mut best_start = 0_usize;
+    let mut best_len = 0_usize;
+    let mut cur_start = 0_usize;
+    let mut cur_len = 0_usize;
+    for (t, &is_bad) in bad.iter().enumerate() {
+        if !is_bad {
+            if cur_len == 0 {
+                cur_start = t;
+            }
+            cur_len += 1;
+            if cur_len > best_len {
+                best_start = cur_start;
+                best_len = cur_len;
+            }
+        } else {
+            cur_len = 0;
+        }
+    }
+    (best_start, best_len)
+}
+
+pub(crate) fn max_contiguous_scrubbed(nt: usize, scrubbed_indices: &[u32]) -> usize {
+    if nt == 0 {
+        return 0;
+    }
+    let mut bad = vec![false; nt];
+    for &idx in scrubbed_indices {
+        let i = idx as usize;
+        if i < nt {
+            bad[i] = true;
+        }
+    }
+    let mut max_run = 0_usize;
+    let mut cur_run = 0_usize;
+    for is_bad in bad {
+        if is_bad {
+            cur_run += 1;
+            if cur_run > max_run {
+                max_run = cur_run;
+            }
+        } else {
+            cur_run = 0;
+        }
+    }
+    max_run
+}
+
 pub fn get_roi_timeseries_detail(roi_indices: Vec<u32>) -> Result<RoiTimeseriesDetailDto> {
     let guard = session_lock()
         .read()
@@ -1441,6 +1529,8 @@ pub fn get_roi_timeseries_detail(roi_indices: Vec<u32>) -> Result<RoiTimeseriesD
 
         let raw_z = robust_zscore_f32(&raw_col);
         let clean_z = zscore_f32(&clean_col);
+        let clean_hp_col: Vec<f64> = (0..nt).map(|t| sess.clean_ts_hp[[t, r]]).collect();
+        let clean_hp_z = zscore_f32(&clean_hp_col);
         let raw_std_z = zscore_f32(&raw_col);
         let raw_centered_f64: Vec<f64> = raw_std_z.iter().map(|&v| v as f64).collect();
         let clean_centered_f64: Vec<f64> = clean_z.iter().map(|&v| v as f64).collect();
@@ -1466,6 +1556,7 @@ pub fn get_roi_timeseries_detail(roi_indices: Vec<u32>) -> Result<RoiTimeseriesD
             variance_removed_pct,
             raw_z,
             clean_z,
+            clean_hp_z,
             psd_freqs: freqs.into_iter().map(|f| f as f32).collect(),
             raw_psd: r_psd.into_iter().map(|p| p as f32).collect(),
             clean_psd: c_psd.into_iter().map(|p| p as f32).collect(),
@@ -1490,10 +1581,16 @@ pub fn get_roi_timeseries_detail(roi_indices: Vec<u32>) -> Result<RoiTimeseriesD
         None
     };
 
+    let (lc_start, lc_len) = longest_clean_segment(nt, &sess.scrubbed_indices);
+    let max_bad = max_contiguous_scrubbed(nt, &sess.scrubbed_indices);
+
     Ok(RoiTimeseriesDetailDto {
         tr_sec: sess.tr_sec,
         fd_trace: sess.fd_trace.clone(),
         scrubbed_indices: sess.scrubbed_indices.clone(),
+        max_contiguous_scrubbed: max_bad as u32,
+        longest_clean_start: lc_start as u32,
+        longest_clean_len: lc_len as u32,
         traces,
         pairwise,
     })
@@ -1557,6 +1654,7 @@ pub fn compute_cached_dynamics(
     low_hz: f64,
     high_hz: f64,
     out_dir: Option<String>,
+    use_longest_clean_segment: bool,
 ) -> Result<DynamicsSummaryDto> {
     let guard = session_lock()
         .read()
@@ -1565,13 +1663,70 @@ pub fn compute_cached_dynamics(
         .as_ref()
         .context("Run denoising in Step 4 before computing dynamics")?;
 
+    let (nt, _) = sess.clean_ts_hp.dim();
+    let (lc_start, lc_len) = longest_clean_segment(nt, &sess.scrubbed_indices);
+    let max_bad = max_contiguous_scrubbed(nt, &sess.scrubbed_indices);
+    let win_len_usize = (window_len as usize).max(16);
+
+    let (ts_slice, seg_start, seg_len, seg_note) =
+        if use_longest_clean_segment && lc_len >= win_len_usize && lc_len < nt {
+            (
+                sess.clean_ts_hp
+                    .slice(ndarray::s![lc_start..lc_start + lc_len, ..]),
+                lc_start,
+                lc_len,
+                format!(
+                    "Longest clean segment: frames {}-{} ({}/{} frames, {}s; max censored block: {} frames).",
+                    lc_start,
+                    lc_start + lc_len - 1,
+                    lc_len,
+                    nt,
+                    (lc_len as f64 * sess.tr_sec).round() as i64,
+                    max_bad,
+                ),
+            )
+        } else if use_longest_clean_segment && lc_len < win_len_usize {
+            (
+                sess.clean_ts_hp.view(),
+                0,
+                nt,
+                format!(
+                    "Longest clean segment ({} frames) < window ({} frames); used full interpolated series (max censored block: {} frames).",
+                    lc_len, win_len_usize, max_bad,
+                ),
+            )
+        } else if max_bad >= 10 {
+            (
+                sess.clean_ts_hp.view(),
+                0,
+                nt,
+                format!(
+                    "Full interpolated series (0-{}, {} frames). Warning: {}-frame contiguous censored block is linearly interpolated.",
+                    nt.saturating_sub(1),
+                    nt,
+                    max_bad,
+                ),
+            )
+        } else {
+            (
+                sess.clean_ts_hp.view(),
+                0,
+                nt,
+                format!(
+                    "Full interpolated series (0-{}, {} frames).",
+                    nt.saturating_sub(1),
+                    nt,
+                ),
+            )
+        };
+
     // Time-domain metrics (ACW, LZC, SampEn) are computed on the nuisance-cleaned, high-pass-only
     // series; spectral metrics are restricted to [low_hz, high_hz] inside calc_window_metrics.
     let skip_bandpass = true;
     let rows = compute_sliding_dynamics_opt(
-        sess.clean_ts_hp.view(),
+        ts_slice,
         sess.tr_sec,
-        (window_len as usize).max(16),
+        win_len_usize,
         (step as usize).max(1),
         low_hz,
         high_hz,
@@ -1710,6 +1865,10 @@ pub fn compute_cached_dynamics(
         high_hz,
         window_len,
         step,
+        segment_start: seg_start as u32,
+        segment_len: seg_len as u32,
+        max_contiguous_scrubbed: max_bad as u32,
+        segment_note: seg_note,
         acw0_mean: acw0_m,
         acw50_mean: acw50_m,
         auc_rect_mean: aucr_m,

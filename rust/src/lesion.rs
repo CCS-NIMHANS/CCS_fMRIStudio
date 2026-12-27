@@ -94,11 +94,45 @@ fn robust_median_mad(values: &mut [f32]) -> (f32, f32) {
     (med, mad)
 }
 
+/// 3D 6-connected binary erosion (out-of-bounds treated as background).
+pub fn erode_mask_6conn(mask: ArrayView3<'_, u8>, iterations: usize) -> Array3<u8> {
+    let mut cur = mask.to_owned();
+    let shape = cur.shape();
+    let (nx, ny, nz) = (shape[0], shape[1], shape[2]);
+    if iterations == 0 || nx == 0 || ny == 0 || nz == 0 {
+        return cur;
+    }
+    for _ in 0..iterations {
+        let mut next = Array3::<u8>::zeros((nx, ny, nz));
+        for z in 1..nz.saturating_sub(1) {
+            for y in 1..ny.saturating_sub(1) {
+                for x in 1..nx.saturating_sub(1) {
+                    if cur[[x, y, z]] > 0
+                        && cur[[x - 1, y, z]] > 0
+                        && cur[[x + 1, y, z]] > 0
+                        && cur[[x, y - 1, z]] > 0
+                        && cur[[x, y + 1, z]] > 0
+                        && cur[[x, y, z - 1]] > 0
+                        && cur[[x, y, z + 1]] > 0
+                    {
+                        next[[x, y, z]] = 1;
+                    }
+                }
+            }
+        }
+        cur = next;
+    }
+    cur
+}
+
 /// Computes an asymmetry z-score map (`contra - ipsi` on T1w + optional `ipsi - contra` on FLAIR)
+/// strictly inside an eroded brain mask (or a coarse intensity-thresholded, hole-filled, eroded
+/// brain fallback when `brain_mask` is `None` so scalp/dura are never scored as lesions),
 /// and produces an initial binary lesion mask thresholded at `z >= z_threshold` (with island cleanup).
 pub fn compute_hemispheric_asymmetry(
     t1: ArrayView3<'_, f32>,
     flair: Option<ArrayView3<'_, f32>>,
+    brain_mask: Option<ArrayView3<'_, u8>>,
     voxel_sizes: [f32; 3],
     affine: Option<[[f32; 4]; 4]>,
     z_threshold: f32,
@@ -114,6 +148,38 @@ pub fn compute_hemispheric_asymmetry(
         }
     }
 
+    let inner_brain: Array3<u8> = if let Some(bm) = brain_mask {
+        if bm.shape() != shape {
+            bail!(
+                "Brain mask shape {:?} does not match T1w shape {:?}",
+                bm.shape(),
+                shape
+            );
+        }
+        erode_mask_6conn(bm, 2)
+    } else {
+        // Fallback when no brain mask is supplied: threshold > 15% of 98th percentile,
+        // fill interior cavities (preserving hypointense lesions), and erode 3 voxels to peel scalp.
+        let mut pos: Vec<f32> = t1
+            .iter()
+            .copied()
+            .filter(|v| v.is_finite() && *v > 0.0)
+            .collect();
+        let thr = if pos.is_empty() {
+            0.0
+        } else {
+            pos.sort_by(|a, b| a.total_cmp(b));
+            let p98 = pos[((pos.len() - 1) as f64 * 0.98).round() as usize];
+            0.15 * p98
+        };
+        let coarse = Array3::from_shape_fn((nx, ny, nz), |(x, y, z)| {
+            let v = t1[[x, y, z]];
+            if v.is_finite() && v > thr { 1_u8 } else { 0_u8 }
+        });
+        let filled = fill_holes_3d(coarse.view());
+        erode_mask_6conn(filled.view(), 3)
+    };
+
     let mut t1_diffs = Vec::new();
     let mut fg_mask = Array3::<u8>::zeros((nx, ny, nz));
     let mut raw_t1_score = Array3::<f32>::zeros((nx, ny, nz));
@@ -124,7 +190,13 @@ pub fn compute_hemispheric_asymmetry(
                 let mx = nx - 1 - x;
                 let ipsi = t1[[x, y, z]];
                 let contra = t1[[mx, y, z]];
-                if ipsi.is_finite() && contra.is_finite() && ipsi > 0.0 && contra > 0.0 {
+                if inner_brain[[x, y, z]] > 0
+                    && inner_brain[[mx, y, z]] > 0
+                    && ipsi.is_finite()
+                    && contra.is_finite()
+                    && ipsi > 0.0
+                    && contra > 0.0
+                {
                     let diff = contra - ipsi; // positive when ipsi is hypointense (stroke cavity)
                     raw_t1_score[[x, y, z]] = diff;
                     fg_mask[[x, y, z]] = 1;

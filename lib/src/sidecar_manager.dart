@@ -555,7 +555,7 @@ class SidecarManager extends ChangeNotifier {
         workingDirectory: sidecarDir,
         environment: env,
         includeParentEnvironment: false,
-      ).timeout(const Duration(seconds: 60));
+      ).timeout(const Duration(seconds: 120));
       if (res.exitCode != 0) return null;
       final out = res.stdout.toString().trim();
       final lastLine = out.isEmpty
@@ -748,6 +748,14 @@ class SidecarManager extends ChangeNotifier {
     void Function(String line)? onLog,
   }) async {
     _setupLogs.clear();
+    _setProgress(
+      phase: SidecarSetupPhase.settingUp,
+      message: forceReinstall
+          ? 'Preparing clean Python 3.12 environment…'
+          : 'Checking existing Python 3.12 environment…',
+      progress: 0.02,
+      error: null,
+    );
     try {
       final sidecarDir = await ensureProjectDir();
       if (sidecarDir == null) {
