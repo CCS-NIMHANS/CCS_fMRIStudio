@@ -22,6 +22,9 @@ flutter_rust_bridge_codegen generate
 # 2b. Regenerate Rust licence notices if rust/Cargo.lock changed (cargo install cargo-about --features cli)
 (cd rust && cargo about generate --locked --fail about.hbs -o ../assets/licenses/RUST_LICENSES.txt)
 
+# 2c. Test the Python sidecar (after step 1, so the Rust engine is compared with nilearn too)
+(cd python_sidecar && uv run --locked --with pytest==8.4.2 pytest tests)
+
 # 3. Verify Flutter static analysis & widget tests
 flutter pub get
 flutter analyze
@@ -38,6 +41,12 @@ flutter build macos --release
 | **macOS** | `ccs_fmri_studio.app/Contents/Frameworks/libccs_fmri_core.dylib` | `ccs_fmri_studio.app/Contents/MacOS/bench_denoise` |
 | **Windows** | `build\windows\x64\runner\Release\ccs_fmri_core.dll` | `build\windows\x64\runner\Release\bench_denoise.exe` |
 | **Linux** | `build/linux/x64/release/bundle/lib/libccs_fmri_core.so` | `build/linux/x64/release/bundle/bench_denoise` |
+
+---
+
+## Tests on Every Pull Request
+
+`.github/workflows/tests.yml` runs on every pull request and every push to `main`. It tests the Rust engine and Python sidecar on Linux and Windows, and the Flutter app on Linux. It builds no packages and uses no signing secrets.
 
 ---
 
