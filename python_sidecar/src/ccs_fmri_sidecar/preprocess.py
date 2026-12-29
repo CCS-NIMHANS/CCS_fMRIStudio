@@ -44,7 +44,14 @@ from scipy.spatial.transform import Rotation
 
 from ccs_fmri_sidecar.qc_report import write_qc_report
 from ccs_fmri_sidecar.templates import resolve_template
-from ccs_fmri_sidecar.tf_templates import DEFAULT_SPACE, standard_space_files
+from ccs_fmri_sidecar.tf_templates import (
+    DEFAULT_SPACE,
+    FSL_LICENSE_NOTICE,
+    UNVALIDATED_SPACES,
+    bundled_schaefer400,
+    space_for_template,
+    standard_space_files,
+)
 
 PIPELINE_VERSION = "0.5.5"
 
@@ -583,12 +590,16 @@ def run_preprocessing(
     meta = _sidecar_json(bold_path)
     tr_sec = _detect_tr(meta, bold)
     n_vols = int(bold.shape[3])
-    std = standard_space_files(DEFAULT_SPACE)
+    space = space_for_template(template_id)
+    if space in UNVALIDATED_SPACES:
+        warnings.append(f"Template space {space} has NOT been validated in CCS fMRI Studio; the published validation "
+                        f"covers {DEFAULT_SPACE} only. Do not mix subjects processed in different template spaces.")
+    std = standard_space_files(space)
     tpl_head1 = ants.image_read(str(std["t1w_1mm"]), pixeltype="float")
     tpl_mask1 = ants.image_read(str(std["brain_mask_1mm"]), pixeltype="float")
     tpl_head2 = ants.image_read(str(std["t1w_2mm"]), pixeltype="float")
     tpl_mask2 = ants.image_read(str(std["brain_mask_2mm"]), pixeltype="float")
-    out_grid = tpl_head2  # 2 mm MNI152NLin6Asym grid (91 x 109 x 91), Schaefer native grid
+    out_grid = tpl_head2  # 2 mm grid of `space` (91 x 109 x 91 for MNI152NLin6Asym)
     # disk check: float32 output (.nii + .nii.gz) + per-volume temp transforms + headroom
     _check_disk(out_dir, int((2.2 if write_gz else 1.2) * n_vols * np.prod(out_grid.shape) * 4) + 2 * 10**9)
 
@@ -651,9 +662,9 @@ def run_preprocessing(
 
     # ---- 4. T1w brain -> template brain -----------------------------------------------------
     t0 = time.perf_counter()
-    if template_id == "mni152_adult" and custom_template is None:
+    if template_id in ("mni152_adult", "mni152_2009c_adult") and custom_template is None:
         tpl_brain = tpl_head1 * tpl_mask1
-        template_meta = {"template_id": template_id, "space": DEFAULT_SPACE, "source": str(std["t1w_1mm"])}
+        template_meta = {"template_id": template_id, "space": space, "source": str(std["t1w_1mm"])}
     else:
         template_path, template_meta = resolve_template(template_id=template_id, custom_template_path=custom_template,
                                                         out_cache_dir=out_dir / "templates")
@@ -837,16 +848,20 @@ def run_preprocessing(
             raise PreprocessingError(f"{nm} aCompCor mask has only {int(arr.sum())} voxels in MNI space")
     log_stage("masks_to_mni", t0)
 
-    # ---- 9. Atlas (native FSL MNI152 2 mm) + coverage -----------------------------------------
+    # ---- 9. Atlas (2 mm, in the space of the output grid) + coverage --------------------------
     t0 = time.perf_counter()
-    schaefer = datasets.fetch_atlas_schaefer_2018(n_rois=400, resolution_mm=2, verbose=0)
-    atlas_img = nib.load(schaefer.maps)
+    if space == DEFAULT_SPACE:
+        schaefer = datasets.fetch_atlas_schaefer_2018(n_rois=400, resolution_mm=2, verbose=0)
+        atlas_img = nib.load(schaefer.maps)
+        labels = [lb.decode() if isinstance(lb, bytes) else str(lb) for lb in schaefer.labels]
+    else:  # nilearn only has the FSL-space version, so use the one made for this space
+        atlas_path, labels = bundled_schaefer400(space)
+        atlas_img = nib.load(str(atlas_path))
     if atlas_img.shape[:3] != bold_arr.shape[:3] or not np.allclose(atlas_img.affine, affine, atol=1e-3):
         atlas_img = image.resample_to_img(atlas_img, nib.Nifti1Image(bold_arr[..., 0], affine),
                                           interpolation="nearest", force_resample=True, copy_header=True)
     atlas_i32 = np.rint(atlas_img.get_fdata()).astype(np.int32)
     nib.save(nib.Nifti1Image(atlas_i32, affine), str(out_dir / "schaefer400_mni.nii.gz"))
-    labels = [lb.decode() if isinstance(lb, bytes) else str(lb) for lb in schaefer.labels]
     (out_dir / "schaefer400_labels.json").write_text(json.dumps(labels, indent=2), encoding="utf-8")
     names = [lb for lb in labels if lb.lower() != "background"]
     mean_bold = bold_arr.mean(axis=-1)
@@ -890,7 +905,8 @@ def run_preprocessing(
         "pipeline_version": PIPELINE_VERSION,
         "t1_input": str(t1_path), "bold_input": str(bold_path),
         "transform": transform, "template_id": template_id, "template_meta": template_meta,
-        "output_space": f"{DEFAULT_SPACE}_res-2",
+        "output_space": f"{space}_res-2",
+        "template_license_notice": FSL_LICENSE_NOTICE if space == DEFAULT_SPACE else None,
         "lesion_mode": lesion_mode if lesion_img is not None else "none",
         "lesion_mask_input": str(lesion_mask_path) if lesion_mask_path else None,
         "lesion_mni_voxels": lesion_mni_voxels,
@@ -937,7 +953,7 @@ def main() -> None:
     parser.add_argument("--out", required=True, type=Path)
     parser.add_argument("--transform", default="SyNQuick", choices=["SyNQuick", "SyN"])
     parser.add_argument("--template", default="mni152_adult",
-                        choices=["mni152_adult", "older_adult_stroke", "pediatric_nihpd", "acute_ct_stroke"])
+                        choices=["mni152_adult", "mni152_2009c_adult", "older_adult_stroke", "pediatric_nihpd", "acute_ct_stroke"])
     parser.add_argument("--custom-template", type=Path, default=None)
     parser.add_argument("--lesion-mask", type=Path, default=None)
     parser.add_argument("--lesion-mode", default="none", choices=["none", "cfm", "enantiomorphic"])

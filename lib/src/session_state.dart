@@ -87,6 +87,20 @@ class FmriSessionState extends ChangeNotifier {
     'python_sidecar/src/ccs_fmri_sidecar/benchmark_vs_nilearn.py',
   ];
 
+  /// Bundled template files (~17 MB). They never change for a given name, so
+  /// only their paths go into the bundle fingerprint and they are loaded only
+  /// when the bundle has to be extracted.
+  static const List<String> bundledTemplateFiles = [
+    'assets/templates/tpl-MNI152NLin2009cAsym/LICENSE',
+    'assets/templates/tpl-MNI152NLin2009cAsym/LICENSE.Schaefer2018',
+    'assets/templates/tpl-MNI152NLin2009cAsym/tpl-MNI152NLin2009cAsym_res-01_T1w.nii.gz',
+    'assets/templates/tpl-MNI152NLin2009cAsym/tpl-MNI152NLin2009cAsym_res-01_desc-brain_mask.nii.gz',
+    'assets/templates/tpl-MNI152NLin2009cAsym/tpl-MNI152NLin2009cAsym_res-02_T1w.nii.gz',
+    'assets/templates/tpl-MNI152NLin2009cAsym/tpl-MNI152NLin2009cAsym_res-02_desc-brain_mask.nii.gz',
+    'assets/templates/tpl-MNI152NLin2009cAsym/tpl-MNI152NLin2009cAsym_res-02_atlas-Schaefer2018_desc-400Parcels7Networks_dseg.nii.gz',
+    'assets/templates/tpl-MNI152NLin2009cAsym/tpl-MNI152NLin2009cAsym_atlas-Schaefer2018_desc-400Parcels7Networks_dseg.tsv',
+  ];
+
   String t1DicomDir = '';
   String boldDicomDir = '';
   String flairDicomDir = '';
@@ -545,6 +559,9 @@ class FmriSessionState extends ChangeNotifier {
         hashInput.add(utf8.encode(assetPath));
         hashInput.add(bytes);
       }
+      for (final assetPath in bundledTemplateFiles) {
+        hashInput.add(utf8.encode(assetPath));
+      }
       final fingerprint = sha256.convert(hashInput.takeBytes()).toString();
 
       final registryFile = File(
@@ -555,10 +572,23 @@ class FmriSessionState extends ChangeNotifier {
           sidecarDir.existsSync() &&
           File('${sidecarDir.path}${Platform.pathSeparator}pyproject.toml')
               .existsSync() &&
-          registryFile.existsSync()) {
+          registryFile.existsSync() &&
+          bundledTemplateFiles.every((assetPath) {
+            final f = File(
+              '${baseDir.path}${Platform.pathSeparator}${assetPath.replaceAll('/', Platform.pathSeparator)}',
+            );
+            return f.existsSync() && f.lengthSync() > 0;
+          })) {
         return sidecarDir.path;
       }
 
+      for (final assetPath in bundledTemplateFiles) {
+        final data = await rootBundle.load(assetPath);
+        loadedAssets[assetPath] = data.buffer.asUint8List(
+          data.offsetInBytes,
+          data.lengthInBytes,
+        );
+      }
       for (final entry in loadedAssets.entries) {
         final outPath =
             '${baseDir.path}${Platform.pathSeparator}${entry.key.replaceAll('/', Platform.pathSeparator)}';

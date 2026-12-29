@@ -279,7 +279,9 @@ uv run python -m ccs_fmri_sidecar.benchmark_vs_nilearn \
 
 - **Research Group:** **Centre for Consciousness Studies (CCS)**, Dept. of Neurophysiology, **NIMHANS**, Bengaluru, India.
 - **Related Repositories:** [CCS EEG Studio](https://github.com/CCS-NIMHANS/CCS_EEGStudio) · [CCS Sleep Studio](https://github.com/CCS-NIMHANS/CCS_SleepStudio) · [CCS Mobile Studio](https://github.com/CCS-NIMHANS/CCS_MobileStudio) · [CCS PPG Studio](https://github.com/CCS-NIMHANS/CCS_PPGStudio)
-- **License:** [MIT License](LICENSE) © 2026 Dr. Arun Sasidharan, Centre for Consciousness Studies, NIMHANS.
+- **License:** [MIT License](LICENSE) © 2026 Dr. Arun Sasidharan, Centre for Consciousness Studies, NIMHANS. Third-party components keep their own licences: see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+
+> ⚠️ **The default brain template is for non-commercial use only.** Preprocessing downloads MNI152NLin6Asym from TemplateFlow under the [FSL licence](https://fsl.fmrib.ox.ac.uk/fsl/docs/license.html), which the MIT License does not override. For commercial use, contact Oxford University Innovation or select the bundled **MNI152NLin2009cAsym** template (`--template mni152_2009c_adult`), which has **not yet been validated** in this app.
 
 ```bibtex
 @software{Sasidharan2026CCSfMRIStudio,

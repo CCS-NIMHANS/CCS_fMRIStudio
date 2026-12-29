@@ -19,6 +19,9 @@ cargo build --release --locked --manifest-path rust/Cargo.toml
 # 2. Regenerate FFI bindings if rust/src/api.rs changed
 flutter_rust_bridge_codegen generate
 
+# 2b. Regenerate Rust licence notices if rust/Cargo.lock changed (cargo install cargo-about --features cli)
+(cd rust && cargo about generate --locked --fail about.hbs -o ../assets/licenses/RUST_LICENSES.txt)
+
 # 3. Verify Flutter static analysis & widget tests
 flutter pub get
 flutter analyze

@@ -11,4 +11,4 @@ PRODUCT_NAME = ccs_fmri_studio
 PRODUCT_BUNDLE_IDENTIFIER = com.ccs.ccsFmriStudio
 
 // The copyright displayed in application information
-PRODUCT_COPYRIGHT = Copyright © 2026 com.ccs. All rights reserved.
+PRODUCT_COPYRIGHT = Copyright © 2026 Dr. Arun Sasidharan, Centre for Consciousness Studies (CCS), NIMHANS. Released under the MIT License.

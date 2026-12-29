@@ -47,11 +47,14 @@ All clinical cohorts resolve to the shared MNI152 2 mm stereotaxic coordinate gr
 | Template ID | Clinical Cohort | Recommended Lesion Mode |
 | :--- | :--- | :--- |
 | `mni152_adult` | Adult TBI / Mixed Ages (18–43y) | `cfm` |
+| `mni152_2009c_adult` | Adult, bundled MNI152NLin2009cAsym (**not yet validated**; own 2 mm grid) | `cfm` |
 | `older_adult_stroke` | Rorden Older-Adult Stroke / Vascular (~61–65y) | `enantiomorphic` |
 | `pediatric_nihpd` | NIHPD 4.5–18.5y Pediatric TBI / Stroke | `cfm` |
 | `acute_ct_stroke` | Rorden Age-Specific CT Template (Hounsfield-scaled) | `enantiomorphic` |
 
 ---
+
+> ⚠️ Every option except `mni152_2009c_adult` uses MNI152NLin6Asym, which is licensed for **non-commercial use only** (FSL licence). See [THIRD_PARTY_NOTICES.md](../../THIRD_PARTY_NOTICES.md). Do not mix subjects processed in different template spaces.
 
 ## 4. Lesion-Aware Parcellation, Denoising & Clinical Biomarkers
 

@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:ccs_fmri_studio/src/batch_runner.dart';
 import 'package:ccs_fmri_studio/src/session_state.dart';
 import 'package:ccs_fmri_studio/widgets/path_picker_field.dart';
+import 'package:ccs_fmri_studio/widgets/template_notice.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 
@@ -435,6 +436,10 @@ class _BatchPanelState extends State<BatchPanel> {
                     ),
                   ],
                 ),
+                if (_runPreprocess) ...[
+                  const SizedBox(height: 12),
+                  TemplateNotice(templateId: widget.templateId),
+                ],
                 const SizedBox(height: 12),
                 PathPickerField(
                   controller: _batchOutCtrl,

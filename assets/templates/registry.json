@@ -26,7 +26,19 @@
       "bundled_filename": "tpl-MNI152NLin6Asym/tpl-MNI152NLin6Asym_res-01_T1w.nii.gz",
       "auto_fetch": "templateflow",
       "recommended_lesion_mode": "cfm",
-      "notes": "Default space since v0.5.0: native space of the Schaefer-2018/Yeo/Harvard-Oxford FSL atlases, so no atlas resampling is needed. Brain extraction uses the whole-head template; normalisation is brain-to-brain."
+      "notes": "Default space since v0.5.0: native space of the Schaefer-2018/Yeo/Harvard-Oxford FSL atlases, so no atlas resampling is needed. Brain extraction uses the whole-head template; normalisation is brain-to-brain.",
+      "license": "FSL licence (non-commercial use only); downloaded from TemplateFlow, not bundled"
+    },
+    "mni152_2009c_adult": {
+      "display_name": "ICBM 152 nonlinear asymmetric 2009c (MNI152NLin2009cAsym; 1 mm registration, 2 mm output) - NOT YET VALIDATED",
+      "cohort": "Adult TBI / Mixed Ages (18-43y)",
+      "modality": "T1w",
+      "bundled_filename": "tpl-MNI152NLin2009cAsym/tpl-MNI152NLin2009cAsym_res-01_T1w.nii.gz",
+      "auto_fetch": "templateflow",
+      "recommended_lesion_mode": "cfm",
+      "license": "Permissive (McGill/MNI, HPND-style); bundled",
+      "validated": false,
+      "notes": "Bundled with its matching Schaefer-400 atlas, so it works offline and without the FSL licence. The v0.5.0 validation report does not cover this space. Do not mix subjects from different template spaces."
     },
     "older_adult_stroke": {
       "display_name": "Rorden Clinical Toolbox Older-Adult T1/T2 Template (2mm MNI-aligned)",
