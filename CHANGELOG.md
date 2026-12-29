@@ -4,6 +4,21 @@ All notable changes to **CCS_fMRIStudio** are documented in this file.
 
 ## [Unreleased]
 
+## [0.5.5] - 2026-12-29
+
+Windows 4D motion-correction hang fix, lower memory IPC, live volume progress, and cancel control.
+
+### Fixed
+- **Permanent fix for the Windows `4D Motion Estimation` freeze (`python/cpython#119402`)**: in `v0.5.4`, setting `max_tasks_per_child=4` with `ProcessPoolExecutor.map()` triggered a CPython 3.12 deadlock on 2-worker (4-core) Windows laptops once both workers exited after their 4th chunk (256/450 volumes done, 0 workers respawned, parent permanently idle at 0% CPU). Removed finite `max_tasks_per_child` (always `None`) and switched to `submit()` + `as_completed()`, verified with a 2-worker / 20-chunk regression test and full 450-volume Windows run.
+- **Fixed frozen `Est. left: ~00:00` ETA display**: when elapsed time exceeds the initial estimate, the banner now shows `Est. left: updating…` and recalibrates smoothly from live sub-stage volume progress.
+
+### Added
+- **Live per-chunk volume progress**: `preprocess.py` now emits flushed `[preproc] bold_motion_progress: done/total (pct%)` and `[preproc] resample_progress: done/total (pct%)` lines; the UI updates both the top progress bar and active stage tile with exact `done/total vols`.
+- **Clean `Cancel` button during sidecar runs**: added `SidecarManager.cancelActiveProcess()` (`taskkill /F /T /PID` on Windows, `SIGTERM` on macOS/Linux) so users can safely abort long preprocessing or conversion runs without leaving orphan Python processes.
+
+### Changed
+- **Zero-copy `mmap_mode="r"` worker IPC & faster pre-mask N4**: motion estimation and resampling now write the slice-timed 4D array once to a temporary `.npy` file read via `mmap_mode="r"` by workers (avoiding multi-MB pipe pickling and lowering peak RAM on 8 GB laptops), and Pass-1 pre-mask N4 uses `shrink_factor=4` (Pass-2 brain-masked N4 remains full precision). Full 450-vol macOS runtime improved `96.44s -> 71.66s` (vs `v0.5.3`) with `FD r = 0.99990` (MAE `0.00306 mm`) and `brain_mask_mni` Dice `0.9885`.
+
 ## [0.5.4] - 2026-12-27
 
 UX streamline, preprocessing speedup, lesion safety, dynamics transparency, and companion modality support.

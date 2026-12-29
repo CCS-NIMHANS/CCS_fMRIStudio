@@ -66,7 +66,7 @@ class FolderScanResult {
 }
 
 class FmriSessionState extends ChangeNotifier {
-  static const String bundleVersion = '0.5.4';
+  static const String bundleVersion = '0.5.5';
 
   static const List<String> _bundledAssets = [
     'assets/templates/registry.json',
@@ -590,6 +590,8 @@ class FmriSessionState extends ChangeNotifier {
       onLog: onLog,
     );
   }
+
+  Future<void> cancelActiveSidecar() => sidecarManager.cancelActiveProcess();
 
   static List<Directory> _collectCandidateDirs(
     Directory root, {

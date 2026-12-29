@@ -191,4 +191,12 @@ void main() {
     expect(find.text('DICOM converter (dcm2niix)'), findsOneWidget);
     expect(find.text('Set Up Automatically'), findsOneWidget);
   });
+
+  test('hasActiveProcess is false when idle and cancelActiveProcess is a safe no-op', () async {
+    final mgr = SidecarManager();
+    addTearDown(mgr.dispose);
+    expect(mgr.hasActiveProcess, isFalse);
+    await mgr.cancelActiveProcess();
+    expect(mgr.hasActiveProcess, isFalse);
+  });
 }

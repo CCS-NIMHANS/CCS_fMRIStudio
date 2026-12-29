@@ -165,8 +165,10 @@ class _FmriWorkspacePageState extends State<FmriWorkspacePage> {
 
   // Live progress banner & elapsed timer
   bool _busy = false;
+  bool _cancelRequested = false;
   double? _taskProgress; // null = indeterminate, 0..1 = determinate
   double? _taskEstimatedTotalSeconds;
+  String? _activeSubstageDetail;
   String _taskStageLabel = '';
   int _elapsedSeconds = 0;
   Timer? _taskTimer;
@@ -288,9 +290,11 @@ class _FmriWorkspacePageState extends State<FmriWorkspacePage> {
     _taskTimer?.cancel();
     setState(() {
       _busy = true;
+      _cancelRequested = false;
       _taskStageLabel = label;
       _taskProgress = progress;
       _taskEstimatedTotalSeconds = estimatedTotalSeconds;
+      _activeSubstageDetail = null;
       _elapsedSeconds = 0;
     });
     _taskTimer = Timer.periodic(const Duration(seconds: 1), (_) {
@@ -307,7 +311,17 @@ class _FmriWorkspacePageState extends State<FmriWorkspacePage> {
       _busy = false;
       _taskProgress = null;
       _taskEstimatedTotalSeconds = null;
+      _activeSubstageDetail = null;
     });
+  }
+
+  Future<void> _cancelActiveSidecar() async {
+    _cancelRequested = true;
+    setState(() {
+      _taskStageLabel = 'Cancelling…';
+      _activeSubstageDetail = null;
+    });
+    await _session.cancelActiveSidecar();
   }
 
   static String _formatElapsed(int seconds) {
@@ -594,9 +608,48 @@ class _FmriWorkspacePageState extends State<FmriWorkspacePage> {
 
   void _handlePreprocLogLine(String line) {
     _sidecarLog.add(line);
+    final trimmed = line.trim();
+
+    // Parse live per-chunk progress emitted by motion estimation & resampling.
+    final sub = RegExp(
+      r'^\[preproc\]\s+(bold_motion_progress|resample_progress):\s*(\d+)\s*/\s*(\d+)',
+    ).firstMatch(trimmed);
+    if (sub != null) {
+      final kind = sub.group(1)!;
+      final done = int.tryParse(sub.group(2)!) ?? 0;
+      final total = int.tryParse(sub.group(3)!) ?? 0;
+      if (total > 0) {
+        final targetStageKey = kind == 'bold_motion_progress'
+            ? 'bold_motion_estimation'
+            : 'single_interpolation_resampling';
+        var doneWeight = 0.0;
+        var stageWeight = 0.0;
+        var stageLabel = targetStageKey;
+        for (final (stageKey, label, w) in _preprocStages) {
+          if (_stageDurations.containsKey(stageKey)) {
+            doneWeight += w;
+          } else if (stageKey == targetStageKey) {
+            stageWeight = w;
+            stageLabel = label;
+          }
+        }
+        final frac = (done / total).clamp(0.0, 1.0);
+        final overall = (doneWeight + stageWeight * frac).clamp(0.02, 0.99);
+        final completed = _stageDurations.length;
+        _activeSubstageDetail = '$done/$total vols';
+        _taskProgress = overall;
+        _taskStageLabel =
+            'ANTsPy Preprocessing ($completed/${_preprocStages.length}): $stageLabel ($done/$total vols)…';
+        if (_elapsedSeconds >= 5 && overall >= 0.05 && overall < 1.0) {
+          _taskEstimatedTotalSeconds = _elapsedSeconds / overall;
+        }
+      }
+      return;
+    }
+
     final m = RegExp(
       r'^\[preproc\]\s+([A-Za-z0-9_]+):\s*([0-9.]+s)',
-    ).firstMatch(line.trim());
+    ).firstMatch(trimmed);
     if (m == null) return;
     final rawKey = m.group(1)!;
     final dur = m.group(2)!;
@@ -611,6 +664,7 @@ class _FmriWorkspacePageState extends State<FmriWorkspacePage> {
     for (final (stageKey, _, _) in _preprocStages) {
       if (rawKey == stageKey || rawKey.startsWith(stageKey)) {
         _stageDurations[stageKey] = dur;
+        _activeSubstageDetail = null;
         break;
       }
     }
@@ -653,7 +707,7 @@ class _FmriWorkspacePageState extends State<FmriWorkspacePage> {
     _startActivity(
       'ANTsPy Preprocessing (0/${_preprocStages.length}): ${_preprocStages.first.$2}…',
       progress: 0.02,
-      estimatedTotalSeconds: Platform.isWindows ? 420 : 95,
+      estimatedTotalSeconds: Platform.isWindows ? 540 : 75,
     );
 
     final args = <String>[
@@ -695,7 +749,9 @@ class _FmriWorkspacePageState extends State<FmriWorkspacePage> {
           setState(() => _handlePreprocLogLine(line));
         },
       );
-      if (code == 0) {
+      if (_cancelRequested) {
+        setState(() => _statusMessage = 'Preprocessing cancelled by user.');
+      } else if (code == 0) {
         final scan = _session.scanFolder(outDir);
         setState(() {
           _lastScan = scan;
@@ -1345,10 +1401,12 @@ class _FmriWorkspacePageState extends State<FmriWorkspacePage> {
     String timeLabel = 'Elapsed: ${_formatElapsed(_elapsedSeconds)}';
     if (_taskEstimatedTotalSeconds != null &&
         _taskEstimatedTotalSeconds!.isFinite) {
-      final rem = (_taskEstimatedTotalSeconds! - _elapsedSeconds)
-          .round()
-          .clamp(0, 36000);
-      timeLabel = '$timeLabel · Est. left: ~${_formatElapsed(rem)}';
+      final rem = (_taskEstimatedTotalSeconds! - _elapsedSeconds).round();
+      if (rem > 0) {
+        timeLabel = '$timeLabel · Est. left: ~${_formatElapsed(rem.clamp(1, 36000))}';
+      } else {
+        timeLabel = '$timeLabel · Est. left: updating…';
+      }
     }
     return Container(
       width: double.infinity,
@@ -1391,6 +1449,27 @@ class _FmriWorkspacePageState extends State<FmriWorkspacePage> {
                   ),
                 ),
               ),
+              if (_session.sidecarManager.hasActiveProcess) ...[
+                const SizedBox(width: 8),
+                TextButton.icon(
+                  onPressed: _cancelActiveSidecar,
+                  style: TextButton.styleFrom(
+                    foregroundColor: const Color(0xFFFCA5A5),
+                    side: const BorderSide(color: Color(0xFFEF4444)),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 4,
+                    ),
+                    minimumSize: Size.zero,
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
+                  icon: const Icon(Icons.stop_circle_outlined, size: 15),
+                  label: const Text(
+                    'Cancel',
+                    style: TextStyle(fontSize: 12),
+                  ),
+                ),
+              ],
             ],
           ),
           const SizedBox(height: 6),
@@ -2287,7 +2366,11 @@ class _FmriWorkspacePageState extends State<FmriWorkspacePage> {
                   Text(
                     isDone
                         ? 'Completed in $dur'
-                        : (isActive ? 'Running…' : 'Pending'),
+                        : (isActive
+                            ? (_activeSubstageDetail != null
+                                ? 'Running… $_activeSubstageDetail'
+                                : 'Running…')
+                            : 'Pending'),
                     style: TextStyle(
                       fontSize: 11,
                       color: isDone

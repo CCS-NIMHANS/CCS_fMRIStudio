@@ -1,4 +1,4 @@
-"""ANTsPy-based single-subject fMRI preprocessing CLI for CCS_fMRIStudio (v0.5.4).
+"""ANTsPy-based single-subject fMRI preprocessing CLI for CCS_fMRIStudio (v0.5.5).
 
 Pipeline (each step validated; the run aborts with a clear error instead of writing bad outputs):
  1. T1w N4 bias-field correction.
@@ -46,7 +46,7 @@ from ccs_fmri_sidecar.qc_report import write_qc_report
 from ccs_fmri_sidecar.templates import resolve_template
 from ccs_fmri_sidecar.tf_templates import DEFAULT_SPACE, standard_space_files
 
-PIPELINE_VERSION = "0.5.4"
+PIPELINE_VERSION = "0.5.5"
 
 
 class PreprocessingError(RuntimeError):
@@ -239,8 +239,10 @@ def _worker_init(seed: int, threads: int) -> None:
 
 
 def _moco_chunk(job: tuple) -> list[tuple[int, list[str], float, int]]:
-    """Register a chunk of volumes to the reference (runs in a worker process)."""
-    ks, vols, ref_arr, g3, work = job
+    """Register a chunk of volumes to the reference (reads via mmap_mode='r' to avoid pipe bloat)."""
+    ks, bold_npy_path, ref_npy_path, g3, work = job
+    bold_mmap = np.load(bold_npy_path, mmap_mode="r")
+    ref_arr = np.array(np.load(ref_npy_path, mmap_mode="r"), dtype=np.float32, copy=True)
     ref = _from_np(ref_arr, g3)
     mask = ants.get_mask(ref)
     m = mask.numpy() > 0
@@ -251,7 +253,8 @@ def _moco_chunk(job: tuple) -> list[tuple[int, list[str], float, int]]:
         return float(np.corrcoef(v, ref_v)[0, 1]) if v.std() > 0 else -1.0
 
     out = []
-    for k, arr in zip(ks, vols):
+    for k in ks:
+        arr = np.array(bold_mmap[..., k], dtype=np.float32, copy=True)
         vol = _from_np(arr, g3)
         base = score(vol)
         best, n_retry = None, 0
@@ -275,16 +278,27 @@ def _moco_chunk(job: tuple) -> list[tuple[int, list[str], float, int]]:
                 break
             n_retry += 1
         out.append((k, best[1], best[0], n_retry))
+    del bold_mmap
     return out
 
 
 def _resample_chunk(job: tuple) -> list[tuple[int, np.ndarray]]:
-    """Apply composed (normalisation o coregistration o motion) transforms to a chunk of volumes."""
-    ks, vols, g3, grid_path, static_tx, motion = job
+    """Apply composed (normalisation o coregistration o motion) transforms via mmap_mode='r'."""
+    ks, bold_npy_path, g3, grid_path, static_tx, motion = job
+    bold_mmap = np.load(bold_npy_path, mmap_mode="r")
     grid = ants.image_read(grid_path, pixeltype="float")
-    return [(k, ants.apply_transforms(fixed=grid, moving=_from_np(arr, g3), transformlist=list(static_tx) + list(mk),
-                                      interpolator="linear").numpy().astype(np.float32))
-            for k, arr, mk in zip(ks, vols, motion)]
+    out = []
+    for k, mk in zip(ks, motion):
+        arr = np.array(bold_mmap[..., k], dtype=np.float32, copy=True)
+        warped = ants.apply_transforms(
+            fixed=grid,
+            moving=_from_np(arr, g3),
+            transformlist=list(static_tx) + list(mk),
+            interpolator="linear",
+        ).numpy().astype(np.float32)
+        out.append((k, warped))
+    del bold_mmap
+    return out
 
 
 def _n_workers() -> int:
@@ -294,27 +308,51 @@ def _n_workers() -> int:
     return max(1, min(8, (os.cpu_count() or 2) // 2))
 
 
-def _run_parallel(fn, jobs: list, seed: int, max_tasks_per_child: int | None = 4) -> list:
-    """Run chunk jobs in spawned worker processes with bounded worker reuse.
+def _run_parallel(
+    fn,
+    jobs: list,
+    seed: int,
+    on_chunk_done=None,
+    total_items: int | None = None,
+    max_workers: int | None = None,
+) -> list:
+    """Run chunk jobs in spawned workers with `max_tasks_per_child=None` and `as_completed`.
 
-    Reusing workers across chunks cuts Python/ANTsPy/DLL cold-start overhead on Windows
-    while capping lifetime for motion estimation (`max_tasks_per_child=4`).
+    REGRESSION NOTE (python/cpython#119402):
+    NEVER set a finite `max_tasks_per_child` on CPython 3.12's `ProcessPoolExecutor`!
+    When more tasks are submitted than workers (e.g. 15 chunks on a 2-worker Windows laptop),
+    finished tasks inflate `_idle_worker_semaphore`; once workers exit after N tasks,
+    `_adjust_process_count()` consumes a stale permit and returns without spawning replacements,
+    leaving 0 workers alive and deadlocking the parent process permanently at 0% CPU.
     """
     import multiprocessing as mp
-    from concurrent.futures import ProcessPoolExecutor
-    nw = _n_workers()
+    from concurrent.futures import ProcessPoolExecutor, as_completed
+
+    if not jobs:
+        return []
+    nw = max(1, min(max_workers or _n_workers(), len(jobs)))
     threads = max(1, (os.cpu_count() or 2) // nw)
+    results: list = []
+    done_count = 0
+    total = total_items if total_items is not None else len(jobs)
     with ProcessPoolExecutor(
         max_workers=nw,
         mp_context=mp.get_context("spawn"),
         initializer=_worker_init,
         initargs=(seed, threads),
-        max_tasks_per_child=max_tasks_per_child,
+        max_tasks_per_child=None,
     ) as ex:
-        return [r for res in ex.map(fn, jobs) for r in res]
+        futures = [ex.submit(fn, job) for job in jobs]
+        for fut in as_completed(futures):
+            chunk_res = fut.result()
+            results.extend(chunk_res)
+            done_count += len(chunk_res) if total_items is not None else 1
+            if on_chunk_done is not None:
+                on_chunk_done(done_count, total)
+    return results
 
 
-def _chunks(n: int, nw: int, max_size: int = 32) -> list[list[int]]:
+def _chunks(n: int, nw: int, max_size: int = 24) -> list[list[int]]:
     size = max(1, min(max_size, int(np.ceil(n / max(1, nw * 2)))))
     return [list(range(i, min(n, i + size))) for i in range(0, n, size)]
 
@@ -332,27 +370,43 @@ def _estimate_motion(bold: ants.ANTsImage, ref: ants.ANTsImage, work: Path, seed
                      bold_np: np.ndarray | None = None) -> tuple[list[list[str]], dict]:
     """Rigid head-motion estimation with per-volume quality control (parallel over volumes).
 
-    Each volume is registered to the mean reference (3-level pyramid). The fit is accepted only if
-    the resampled volume correlates with the reference inside the brain mask at least as well as the
-    *unregistered* volume does (minus a small tolerance) and the displacement is plausible; otherwise
-    the volume is re-registered with alternative settings (dense sampling, then Mattes MI) and the
-    best-scoring plausible attempt is kept.
+    Each volume is registered to the mean reference. The fit is accepted only if the resampled
+    volume correlates with the reference inside the brain mask at least as well as the
+    *unregistered* volume does (minus a small tolerance) and the displacement is plausible;
+    otherwise the volume is re-registered with alternative settings (denser sampling, then
+    Mattes MI) and the best-scoring plausible attempt is kept.
     """
     n = int(bold.shape[3])
-    # Work from a Python-owned copy of the data (precaution; buffer corruption was suspected, not reproduced).
+    # Work from a Python-owned copy of the data saved once for read-only worker mmap access.
     arr4 = bold_np if bold_np is not None else np.array(bold.numpy(), dtype=np.float32, copy=True)
     _check_volumes(arr4)
-    g3 = _geom(ants.slice_image(bold, axis=3, idx=0))
+    bold_npy_path = work / "bold_stc.npy"
+    ref_npy_path = work / "bold_ref.npy"
+    if not bold_npy_path.exists():
+        np.save(bold_npy_path, arr4)
     ref_arr = np.array(ref.numpy(), dtype=np.float32, copy=True)
-    jobs = [(ks, [arr4[..., k] for k in ks], ref_arr, g3, str(work)) for ks in _chunks(n, _n_workers())]
-    res = {r[0]: r for r in _run_parallel(_moco_chunk, jobs, seed, max_tasks_per_child=4)}
-    for _ in range(2):  # re-run any failed volumes in fresh processes
+    np.save(ref_npy_path, ref_arr)
+    g3 = _geom(ants.slice_image(bold, axis=3, idx=0))
+    nw = _n_workers()
+    jobs = [(ks, str(bold_npy_path), str(ref_npy_path), g3, str(work)) for ks in _chunks(n, nw)]
+
+    def _on_moco_progress(done: int, total: int) -> None:
+        pct = int(round(100.0 * done / max(1, total)))
+        print(f"[preproc] bold_motion_progress: {done}/{total} ({pct}%)", flush=True)
+
+    res = {
+        r[0]: r
+        for r in _run_parallel(_moco_chunk, jobs, seed, on_chunk_done=_on_moco_progress, total_items=n)
+    }
+    for _ in range(2):  # re-run any failed volumes in fresh worker pools (no max_tasks_per_child)
         bad = [k for k, r in res.items() if r[2] < 0]
         if not bad:
             break
-        jobs = [(ks, [arr4[..., k] for k in ks], ref_arr, g3, str(work)) for ks in
-                [bad[i:i + 8] for i in range(0, len(bad), 8)]]
-        for r in _run_parallel(_moco_chunk, jobs, seed, max_tasks_per_child=1):
+        retry_jobs = [
+            (ks, str(bold_npy_path), str(ref_npy_path), g3, str(work))
+            for ks in [bad[i:i + 8] for i in range(0, len(bad), 8)]
+        ]
+        for r in _run_parallel(_moco_chunk, retry_jobs, seed, max_workers=min(nw, len(retry_jobs))):
             if r[2] >= 0:
                 res[r[0]] = (r[0], r[1], r[2], res[r[0]][3] + r[3])
     res = [res[k] for k in sorted(res)]
@@ -362,8 +416,9 @@ def _estimate_motion(bold: ants.ANTsImage, ref: ants.ANTsImage, work: Path, seed
     max_outliers = max(1 if n >= 20 else 0, int(n * 0.10))
     if len(failed) > max_outliers or len(failed) >= n:
         raise PreprocessingError(
-            f"Rigid motion estimation failed QC for {len(failed)}/{n} volume(s) {failed[:10]} after 8 attempts each "
-            f"(exceeds outlier tolerance of {max_outliers}). Inspect these volumes for artefacts or widespread corruption."
+            f"Rigid motion estimation failed QC for {len(failed)}/{n} volume(s) {failed[:10]} after "
+            f"{len(_MOCO_ATTEMPTS) * 2} attempts each (exceeds outlier tolerance of {max_outliers}). "
+            "Inspect these volumes for artefacts or widespread corruption."
         )
     if failed:
         valid_indices = [k for k in range(n) if res[k][2] >= 0]
@@ -375,7 +430,7 @@ def _estimate_motion(bold: ants.ANTsImage, ref: ants.ANTsImage, work: Path, seed
         "n_retries": int(sum(r[3] for r in res)),
         "min_quality_r": float(valid_q.min()) if valid_q.size else -1.0,
         "median_quality_r": float(np.median(valid_q)) if valid_q.size else -1.0,
-        "workers": _n_workers(),
+        "workers": nw,
         "flagged_outlier_volumes": failed,
         "n_flagged_outliers": len(failed),
     }
@@ -546,9 +601,13 @@ def run_preprocessing(
             lesion_mode = "cfm"
     log_stage("load_inputs", t0)
 
-    # ---- 2. N4 + brain extraction (2 mm template for ~2-3x faster extraction) --------------
+    # ---- 2. N4 + brain extraction (fast pre-mask N4 + 2 mm template extraction) ------------
     t0 = time.perf_counter()
-    t1_n4 = ants.n4_bias_field_correction(t1)
+    t1_n4 = ants.n4_bias_field_correction(
+        t1,
+        shrink_factor=4,
+        convergence={"iters": [30, 30, 20, 10], "tol": 1e-6},
+    )
     brain_mask = _brain_extract(t1_n4, tpl_head2, tpl_mask2)
     t1_n4 = ants.n4_bias_field_correction(t1, mask=brain_mask)
     t1_brain = t1_n4 * brain_mask
@@ -721,13 +780,23 @@ def run_preprocessing(
                                          compose=str(work / "boldref2mni_"))
         static_tx = [composed] if isinstance(composed, str) and Path(composed).exists() \
             else static_tx_list
-        arr4 = bold_np
+        bold_npy_path = work / "bold_stc.npy"
+        if not bold_npy_path.exists():
+            np.save(bold_npy_path, bold_np)
         g3 = _geom(ants.slice_image(bold, axis=3, idx=0))
-        jobs = [(ks, [arr4[..., k] for k in ks], g3, str(std["t1w_2mm"]), static_tx, [motion_tx[k] for k in ks])
+        jobs = [(ks, str(bold_npy_path), g3, str(std["t1w_2mm"]), static_tx, [motion_tx[k] for k in ks])
                 for ks in _chunks(n_vols, _n_workers())]
-        res = sorted(_run_parallel(_resample_chunk, jobs, seed, max_tasks_per_child=None), key=lambda r: r[0])
+
+        def _on_resample_progress(done: int, total: int) -> None:
+            pct = int(round(100.0 * done / max(1, total)))
+            print(f"[preproc] resample_progress: {done}/{total} ({pct}%)", flush=True)
+
+        res = sorted(
+            _run_parallel(_resample_chunk, jobs, seed, on_chunk_done=_on_resample_progress, total_items=n_vols),
+            key=lambda r: r[0],
+        )
         vols = [r[1] for r in res]
-        del arr4, jobs
+        del jobs
         bold_arr = np.stack(vols, axis=-1)
         del vols
     finally:

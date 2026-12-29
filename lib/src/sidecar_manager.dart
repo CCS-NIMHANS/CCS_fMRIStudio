@@ -108,6 +108,7 @@ class SidecarManager extends ChangeNotifier {
   bool _dcm2niixReady = false;
   final List<String> _setupLogs = [];
   Future<SidecarReadyResult?>? _inFlightSetup;
+  Process? _activeProcess;
 
   SidecarSetupPhase get phase => _phase;
   String get stageMessage => _stageMessage;
@@ -118,7 +119,27 @@ class SidecarManager extends ChangeNotifier {
   bool get pythonReady => _pythonReady;
   bool get packagesReady => _packagesReady;
   bool get dcm2niixReady => _dcm2niixReady;
+  bool get hasActiveProcess => _activeProcess != null;
   List<String> get setupLogs => List.unmodifiable(_setupLogs);
+
+  /// Cleanly terminates the currently running sidecar subprocess tree, if any.
+  Future<void> cancelActiveProcess() async {
+    final proc = _activeProcess;
+    if (proc == null) return;
+    _activeProcess = null;
+    notifyListeners();
+    try {
+      if (Platform.isWindows) {
+        await Process.run('taskkill', ['/F', '/T', '/PID', '${proc.pid}']);
+      } else {
+        proc.kill(ProcessSignal.sigterm);
+      }
+    } catch (_) {
+      try {
+        proc.kill();
+      } catch (_) {}
+    }
+  }
 
   static String sep() => Platform.pathSeparator;
 
@@ -1092,22 +1113,31 @@ class SidecarManager extends ChangeNotifier {
       environment: environment,
       includeParentEnvironment: false,
     );
+    _activeProcess = proc;
+    notifyListeners();
 
-    const utf8Decoder = Utf8Decoder(allowMalformed: true);
-    final outDone = proc.stdout
-        .transform(utf8Decoder)
-        .transform(const LineSplitter())
-        .listen(onLog)
-        .asFuture<void>();
-    final errDone = proc.stderr
-        .transform(utf8Decoder)
-        .transform(const LineSplitter())
-        .listen(onLog)
-        .asFuture<void>();
+    try {
+      const utf8Decoder = Utf8Decoder(allowMalformed: true);
+      final outDone = proc.stdout
+          .transform(utf8Decoder)
+          .transform(const LineSplitter())
+          .listen(onLog)
+          .asFuture<void>();
+      final errDone = proc.stderr
+          .transform(utf8Decoder)
+          .transform(const LineSplitter())
+          .listen(onLog)
+          .asFuture<void>();
 
-    final code = await proc.exitCode;
-    await Future.wait([outDone, errDone]);
-    return code;
+      final code = await proc.exitCode;
+      await Future.wait([outDone, errDone]);
+      return code;
+    } finally {
+      if (identical(_activeProcess, proc)) {
+        _activeProcess = null;
+        notifyListeners();
+      }
+    }
   }
 
   Future<String?> _downloadAndInstallTool({
