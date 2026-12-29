@@ -66,7 +66,7 @@ class FolderScanResult {
 }
 
 class FmriSessionState extends ChangeNotifier {
-  static const String bundleVersion = '0.5.5';
+  static const String bundleVersion = '0.5.6';
 
   static const List<String> _bundledAssets = [
     'assets/templates/registry.json',
