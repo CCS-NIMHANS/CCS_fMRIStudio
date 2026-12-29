@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart' show LicenseRegistry;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -8,8 +9,10 @@ import 'package:ccs_fmri_studio/main.dart';
 import 'package:ccs_fmri_studio/src/batch_runner.dart';
 import 'package:ccs_fmri_studio/src/rust/api.dart' as rust_api;
 import 'package:ccs_fmri_studio/src/session_state.dart';
+import 'package:ccs_fmri_studio/src/third_party_licenses.dart';
 import 'package:ccs_fmri_studio/src/update_checker.dart';
 import 'package:ccs_fmri_studio/widgets/results_dashboard.dart';
+import 'package:ccs_fmri_studio/widgets/template_notice.dart';
 
 void main() {
   testWidgets(
@@ -56,6 +59,20 @@ void main() {
         findsOneWidget,
       );
 
+      expect(find.text(kFslTemplateNotice), findsOneWidget);
+      await tester.tap(
+        find.text('Adult / MNI152NLin6Asym (2mm, Schaefer-native)'),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find
+            .text('Adult / MNI152NLin2009cAsym (bundled, not yet validated)')
+            .last,
+      );
+      await tester.pumpAndSettle();
+      expect(find.text(kUnvalidatedTemplateNotice), findsOneWidget);
+      expect(find.text(kFslTemplateNotice), findsNothing);
+
       await tester.tap(find.text('3. Lesion (Opt)'));
       await tester.pumpAndSettle();
       expect(
@@ -93,6 +110,34 @@ void main() {
       expect(find.text('Add NIfTI Files'), findsOneWidget);
     },
   );
+
+  test('Rust licence notices and bundled template files are packaged', () {
+    final entries = parseLicenseEntries(
+      File('assets/licenses/RUST_LICENSES.txt').readAsStringSync(),
+    );
+    final packages = entries.expand((e) => e.packages).toList();
+    for (final crate in ['faer', 'ndarray', 'nifti', 'flutter_rust_bridge']) {
+      expect(packages.any((p) => p.startsWith('$crate ')), isTrue, reason: crate);
+    }
+    expect(entries.every((e) => e.paragraphs.isNotEmpty), isTrue);
+    for (final path in FmriSessionState.bundledTemplateFiles) {
+      expect(File(path).lengthSync(), greaterThan(0), reason: path);
+    }
+  });
+
+  testWidgets('Licences page lists the app-specific third-party notices', (
+    WidgetTester tester,
+  ) async {
+    registerThirdPartyLicenses();
+    final packages = await tester.runAsync(
+      () async => (await LicenseRegistry.licenses.toList())
+          .expand((e) => e.packages)
+          .toSet(),
+    );
+    expect(packages, contains('MNI152NLin2009cAsym template'));
+    expect(packages, contains('Schaefer 2018 atlas (CBIG)'));
+    expect(packages!.any((p) => p.startsWith('faer ')), isTrue);
+  });
 
   test('FmriSessionState auto-detects DICOM series, .IMA file picks, and preproc folders', () {
     final tmp = Directory.systemTemp.createTempSync('ccs_fmri_scan_test_');

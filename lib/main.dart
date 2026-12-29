@@ -10,15 +10,18 @@ import 'package:ccs_fmri_studio/src/rust/frb_generated.dart';
 import 'package:ccs_fmri_studio/src/rust_loader.dart';
 import 'package:ccs_fmri_studio/src/session_state.dart';
 import 'package:ccs_fmri_studio/src/sidecar_manager.dart';
+import 'package:ccs_fmri_studio/src/third_party_licenses.dart';
 import 'package:ccs_fmri_studio/src/update_checker.dart';
 import 'package:ccs_fmri_studio/widgets/batch_panel.dart';
 import 'package:ccs_fmri_studio/widgets/lesion_editor_panel.dart';
 import 'package:ccs_fmri_studio/widgets/path_picker_field.dart';
 import 'package:ccs_fmri_studio/widgets/results_dashboard.dart';
 import 'package:ccs_fmri_studio/widgets/sidecar_setup_dialog.dart';
+import 'package:ccs_fmri_studio/widgets/template_notice.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  registerThirdPartyLicenses();
   if (Platform.isMacOS) {
     FilePicker.skipEntitlementsChecks();
   }
@@ -1111,6 +1114,18 @@ class _FmriWorkspacePageState extends State<FmriWorkspacePage> {
                 : const Icon(Icons.system_update_alt),
             label: Text(_checkingUpdates ? 'Checking…' : 'Updates'),
           ),
+          IconButton(
+            tooltip: 'Licences',
+            icon: const Icon(Icons.info_outline),
+            onPressed: () => showLicensePage(
+              context: context,
+              applicationName: 'CCS fMRI Studio',
+              applicationVersion: FmriSessionState.bundleVersion,
+              applicationLegalese:
+                  '© 2026 Dr. Arun Sasidharan, Centre for Consciousness Studies (CCS), NIMHANS.\n'
+                  'Released under the MIT License. Third-party components keep their own licences.',
+            ),
+          ),
           const SizedBox(width: 8),
           _buildSidecarStatusChip(),
           const SizedBox(width: 8),
@@ -2031,6 +2046,13 @@ class _FmriWorkspacePageState extends State<FmriWorkspacePage> {
                             ),
                           ),
                           DropdownMenuItem(
+                            value: kBundledTemplateId,
+                            child: Text(
+                              'Adult / MNI152NLin2009cAsym (bundled, not yet validated)',
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                          DropdownMenuItem(
                             value: 'older_adult_stroke',
                             child: Text(
                               'Older Stroke (Rorden Clinical Toolbox)',
@@ -2090,6 +2112,8 @@ class _FmriWorkspacePageState extends State<FmriWorkspacePage> {
                     ),
                   ],
                 ),
+                const SizedBox(height: 10),
+                TemplateNotice(templateId: _templateId),
                 const SizedBox(height: 10),
                 PathPickerField(
                   controller: _customTemplateCtrl,

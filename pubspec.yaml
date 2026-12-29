@@ -62,7 +62,11 @@ flutter:
   uses-material-design: true
 
   assets:
+    - LICENSE
+    - THIRD_PARTY_NOTICES.md
+    - assets/licenses/
     - assets/templates/registry.json
+    - assets/templates/tpl-MNI152NLin2009cAsym/
     - python_sidecar/.python-version
     - python_sidecar/pyproject.toml
     - python_sidecar/README.md

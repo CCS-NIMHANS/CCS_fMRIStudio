@@ -89,11 +89,11 @@ BEGIN
     BEGIN
         BLOCK "040904e4"
         BEGIN
-            VALUE "CompanyName", "com.ccs" "\0"
+            VALUE "CompanyName", "Centre for Consciousness Studies, NIMHANS" "\0"
             VALUE "FileDescription", "ccs_fmri_studio" "\0"
             VALUE "FileVersion", VERSION_AS_STRING "\0"
             VALUE "InternalName", "ccs_fmri_studio" "\0"
-            VALUE "LegalCopyright", "Copyright (C) 2026 com.ccs. All rights reserved." "\0"
+            VALUE "LegalCopyright", "Copyright (C) 2026 Dr. Arun Sasidharan, Centre for Consciousness Studies (CCS), NIMHANS. Released under the MIT License." "\0"
             VALUE "OriginalFilename", "ccs_fmri_studio.exe" "\0"
             VALUE "ProductName", "ccs_fmri_studio" "\0"
             VALUE "ProductVersion", VERSION_AS_STRING "\0"

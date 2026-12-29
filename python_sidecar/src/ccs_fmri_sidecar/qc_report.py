@@ -70,9 +70,12 @@ def _template_edges(tpl: np.ndarray, brain: np.ndarray) -> np.ndarray:
 def write_qc_report(out_dir: Path, report: dict, t1_mni: np.ndarray, tpl: np.ndarray, tpl_brain: np.ndarray,
                     brain_mni: np.ndarray, wm_mni: np.ndarray, csf_mni: np.ndarray, gm_mni: np.ndarray,
                     bold_arr: np.ndarray, confounds: pd.DataFrame, coverage: pd.DataFrame, versions: dict) -> Path:
+    space = str(report["output_space"]).split("_res-")[0]
+    atlas_space = ("its native FSL MNI152 2 mm space" if space == "MNI152NLin6Asym"
+                   else f"its TemplateFlow {space} 2 mm version")
     edges = _template_edges(tpl, tpl_brain)
     figs: list[tuple[str, str, str]] = []
-    figs.append(("Spatial normalisation (T1w → MNI152NLin6Asym)",
+    figs.append((f"Spatial normalisation (T1w → {space})",
                  _mosaic(t1_mni, tpl_brain, title="T1w in MNI space; gold = template brain outline, magenta = template edges",
                          edges=edges),
                  "Subject anatomy should fill the gold outline, with magenta template edges following sulci, ventricles "
@@ -143,17 +146,17 @@ def write_qc_report(out_dir: Path, report: dict, t1_mni: np.ndarray, tpl: np.nda
         f"Preprocessing was performed with CCS fMRI Studio {report['pipeline_version']} (ANTsPy {versions.get('antspy')}, "
         f"nilearn {versions.get('nilearn')}, Python {platform.python_version()}). The T1w image was corrected for intensity "
         "non-uniformity (N4; Tustison et al., 2010) and skull-stripped by nonlinear (SyN) registration of the whole-head image "
-        "to the MNI152NLin6Asym template and back-projection of the template brain mask. Brain tissue was segmented into CSF, "
+        f"to the {space} template and back-projection of the template brain mask. Brain tissue was segmented into CSF, "
         "GM and WM with Atropos (Avants et al., 2011) on the skull-stripped, intensity-winsorised image. The brain-extracted "
-        "T1w was normalised to MNI152NLin6Asym (antsRegistrationSyNQuick; Avants et al., 2008). "
+        f"T1w was normalised to {space} (antsRegistrationSyNQuick; Avants et al., 2008). "
         + (f"BOLD slice-timing was corrected to the mid-acquisition time ({stc.get('reference_time_s', 0):.2f} s) by Fourier "
            "phase shifting. " if stc.get("applied") else "No slice-timing correction was applied. ")
         + "Head motion was estimated by rigid registration of every volume to the mean BOLD image with per-volume quality "
         "control; framewise displacement was computed after Power et al. (2012). The BOLD reference was rigidly co-registered "
         "to the skull-stripped T1w, and motion, co-registration and normalisation transforms were composed and applied in a "
-        "single interpolation step onto the 2 mm MNI152NLin6Asym grid. Eroded WM and ventricular CSF masks were projected to "
+        f"single interpolation step onto the 2 mm {space} grid. Eroded WM and ventricular CSF masks were projected to "
         "MNI space for aCompCor (Behzadi et al., 2007). The Schaefer-400 7-network atlas (Schaefer et al., 2018) was used in "
-        "its native FSL MNI152 2 mm space."
+        f"{atlas_space}."
     )
     rows_html = "".join(f"<tr><th>{html.escape(str(k))}</th><td>{html.escape(str(v))}</td></tr>" for k, v in [
         ("BOLD", report["bold_input"]), ("T1w", report["t1_input"]), ("TR (s)", report["tr_sec"]),

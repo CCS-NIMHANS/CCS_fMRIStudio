@@ -12,7 +12,7 @@ import numpy as np
 from nilearn import datasets
 from scipy import ndimage
 
-from ccs_fmri_sidecar.tf_templates import DEFAULT_SPACE, standard_space_files
+from ccs_fmri_sidecar.tf_templates import TEMPLATE_SPACES, space_for_template, standard_space_files
 
 
 def _robust_z_asymmetry(arr: np.ndarray, fg: np.ndarray, sign: float) -> np.ndarray:
@@ -103,6 +103,7 @@ def segment_lesion(
     onnx_model: Path | None = None,
     z_threshold: float = 2.5,
     min_island_voxels: int = 10,
+    template_id: str = "mni152_adult",
 ) -> dict:
     """Segment focal lesion from T1w (+ optional FLAIR/T2w) using ONNX or midline-aligned asymmetry."""
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -119,7 +120,7 @@ def segment_lesion(
 
     # Auto-detect sibling brain mask (or derive one via 2 mm template brain extraction)
     # so scalp, dura, and skull are never scored as lesions.
-    std = standard_space_files(DEFAULT_SPACE)
+    std = standard_space_files(space_for_template(template_id))
     mni = ants.image_read(str(std["t1w_2mm"]), pixeltype="float")
     mni_mask_img = ants.image_read(str(std["brain_mask_2mm"]), pixeltype="float")
     native_bmask: ants.ANTsImage | None = None
@@ -245,6 +246,7 @@ def main() -> None:
     parser.add_argument("--t2", type=Path, default=None)
     parser.add_argument("--onnx-model", type=Path, default=None)
     parser.add_argument("--z-threshold", type=float, default=2.5)
+    parser.add_argument("--template", default="mni152_adult", choices=sorted(TEMPLATE_SPACES))
     args = parser.parse_args()
 
     res = segment_lesion(
@@ -254,6 +256,7 @@ def main() -> None:
         t2_path=args.t2,
         onnx_model=args.onnx_model,
         z_threshold=args.z_threshold,
+        template_id=args.template,
     )
     print(json.dumps(res, indent=2))
 
