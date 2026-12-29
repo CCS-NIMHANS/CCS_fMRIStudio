@@ -4,6 +4,10 @@ All notable changes to **CCS_fMRIStudio** are documented in this file.
 
 ## [Unreleased]
 
+## [0.5.6] - 2026-12-29
+
+Licensing release: third-party notices, an FSL licence warning for the default template, and a bundled alternative template that is not yet validated.
+
 ### Added
 - **Bundled MNI152NLin2009cAsym template (not yet validated)**: new `mni152_2009c_adult` option with its matching Schaefer-400 atlas. It is permissively licensed and works offline. `MNI152NLin6Asym` stays the default.
 - **FSL licence warning**: the app, the sidecar log, the preprocessing report and the README now say that the default template is licensed for non-commercial use only.
